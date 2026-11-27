@@ -4,9 +4,9 @@
   "description": "Sicherer Deep-Uninstaller für Linux Mint",
   "author": {
     "name": "Dominik",
-    "email": "dominik@localhost"
+    "email": "domi7602@users.noreply.github.com"
   },
-  "homepage": "https://example.invalid/deep-uninstaller",
+  "homepage": "https://github.com/domi7602/package-uninstaller",
   "license": "MIT",
   "main": "./out/main/index.js",
   "desktopName": "deep-uninstaller",
