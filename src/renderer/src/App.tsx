@@ -1,0 +1,436 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  AppWindow,
+  Boxes,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Cpu,
+  HardDrive,
+  Layers3,
+  LibraryBig,
+  LoaderCircle,
+  LockKeyhole,
+  Package,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Trash2
+} from 'lucide-react'
+import type {
+  InstalledPackage,
+  PackageKind,
+  PackageListResult,
+  PackageSource,
+  SystemInfo
+} from '@shared/types'
+import { formatBytes, formatTime } from './format'
+import UninstallDialog from './components/UninstallDialog'
+
+type SourceFilter = 'all' | PackageSource
+type KindFilter = 'all' | PackageKind
+type InstallFilter = 'all' | 'manual' | 'auto'
+
+const sourceLabels: Record<PackageSource, string> = {
+  apt: 'APT',
+  flatpak: 'Flatpak',
+  snap: 'Snap'
+}
+
+const kindLabels: Record<PackageKind, string> = {
+  application: 'Anwendung',
+  library: 'Bibliothek',
+  system: 'System'
+}
+
+const pageSize = 50
+
+export default function App() {
+  const [data, setData] = useState<PackageListResult | null>(null)
+  const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
+  const [error, setError] = useState('')
+  const [query, setQuery] = useState('')
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all')
+  const [kindFilter, setKindFilter] = useState<KindFilter>('all')
+  const [installFilter, setInstallFilter] = useState<InstallFilter>('all')
+  const [page, setPage] = useState(1)
+  const [uninstallTarget, setUninstallTarget] = useState<InstalledPackage | null>(null)
+
+  const loadData = useCallback(async (showRefreshState = false) => {
+    if (showRefreshState) setRefreshing(true)
+    else setLoading(true)
+    setError('')
+
+    try {
+      if (!window.packageUninstaller) throw new Error('Die Desktop-Schnittstelle ist nicht verfügbar.')
+      const [packageData, info] = await Promise.all([
+        window.packageUninstaller.listPackages(),
+        window.packageUninstaller.getSystemInfo()
+      ])
+      setData(packageData)
+      setSystemInfo(info)
+    } catch (loadError) {
+      setError((loadError as Error).message)
+    } finally {
+      setLoading(false)
+      setRefreshing(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadData()
+  }, [loadData])
+
+  useEffect(() => {
+    setPage(1)
+  }, [query, sourceFilter, kindFilter, installFilter])
+
+  const filteredPackages = useMemo(() => {
+    if (!data) return []
+    const normalizedQuery = query.trim().toLocaleLowerCase('de')
+    return data.packages.filter((pkg) => {
+      if (sourceFilter !== 'all' && pkg.source !== sourceFilter) return false
+      if (kindFilter !== 'all' && pkg.kind !== kindFilter) return false
+      if (installFilter === 'manual' && !pkg.isManual) return false
+      if (installFilter === 'auto' && pkg.isManual) return false
+      if (!normalizedQuery) return true
+      return [pkg.name, pkg.displayName, pkg.description, pkg.section, pkg.version]
+        .join(' ')
+        .toLocaleLowerCase('de')
+        .includes(normalizedQuery)
+    })
+  }, [data, query, sourceFilter, kindFilter, installFilter])
+
+  const pageCount = Math.max(1, Math.ceil(filteredPackages.length / pageSize))
+  const visiblePackages = filteredPackages.slice((page - 1) * pageSize, page * pageSize)
+
+  const stats = useMemo(() => {
+    const packages = data?.packages ?? []
+    return {
+      total: packages.length,
+      applications: packages.filter((pkg) => pkg.kind === 'application').length,
+      protected: packages.filter((pkg) => pkg.isProtected).length,
+      size: packages.reduce((sum, pkg) => sum + pkg.sizeBytes, 0)
+    }
+  }, [data])
+
+  const sourceCounts = useMemo(() => {
+    const packages = data?.packages ?? []
+    return {
+      all: packages.length,
+      apt: packages.filter((pkg) => pkg.source === 'apt').length,
+      flatpak: packages.filter((pkg) => pkg.source === 'flatpak').length,
+      snap: packages.filter((pkg) => pkg.source === 'snap').length
+    }
+  }, [data])
+
+  const handleUninstallComplete = () => {
+    setUninstallTarget(null)
+    void loadData(true)
+  }
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-mark" aria-hidden="true">
+            <ShieldCheck size={27} strokeWidth={1.8} />
+          </div>
+          <div>
+            <h1>Deep Uninstaller</h1>
+            <p>Pakete entfernen. System sauber halten.</p>
+          </div>
+        </div>
+
+        <div className="system-chip">
+          <span className="status-dot" />
+          <div>
+            <strong>{systemInfo?.osName ?? 'Linux Mint'}</strong>
+            <span>{systemInfo?.desktop ?? 'Desktop wird erkannt …'}</span>
+          </div>
+        </div>
+      </header>
+
+      <main className="content">
+        <section className="hero">
+          <div>
+            <span className="eyebrow">SYSTEMWERKZEUG</span>
+            <h2>Alles installierte. Alles unter Kontrolle.</h2>
+            <p>
+              Durchsuche deine Pakete und entferne Anwendungen samt Konfiguration und
+              nicht mehr benötigten Abhängigkeiten.
+            </p>
+          </div>
+          <button
+            className="button button-secondary refresh-button"
+            type="button"
+            onClick={() => void loadData(true)}
+            disabled={loading || refreshing}
+          >
+            <RefreshCw size={17} className={refreshing ? 'spin' : ''} />
+            {refreshing ? 'Aktualisiere …' : 'Neu laden'}
+          </button>
+        </section>
+
+        <section className="stats-grid" aria-label="Systemübersicht">
+          <StatCard icon={<Package size={20} />} label="Installierte Pakete" value={stats.total.toLocaleString('de-DE')} tone="green" />
+          <StatCard icon={<AppWindow size={20} />} label="Anwendungen" value={stats.applications.toLocaleString('de-DE')} tone="blue" />
+          <StatCard icon={<LockKeyhole size={20} />} label="Geschützte Pakete" value={stats.protected.toLocaleString('de-DE')} tone="amber" />
+          <StatCard icon={<HardDrive size={20} />} label="Installierter Umfang" value={formatBytes(stats.size)} tone="violet" />
+        </section>
+
+        <section className="package-panel">
+          <div className="panel-heading">
+            <div>
+              <h3>Installierte Pakete</h3>
+              <p>
+                {data ? `${formatTime(data.scannedAt)} Uhr gescannt` : 'System wird gescannt …'}
+                {filteredPackages.length !== stats.total && ` · ${filteredPackages.length.toLocaleString('de-DE')} Treffer`}
+              </p>
+            </div>
+            <div className="safe-label">
+              <ShieldCheck size={16} />
+              Schutz vor Systempaketen aktiv
+            </div>
+          </div>
+
+          <div className="toolbar">
+            <label className="search-field">
+              <Search size={18} />
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Name, Beschreibung oder Version suchen …"
+                aria-label="Pakete suchen"
+              />
+              {query && (
+                <button type="button" className="icon-button" onClick={() => setQuery('')} aria-label="Suche leeren">
+                  ×
+                </button>
+              )}
+            </label>
+
+            <div className="filter-group" aria-label="Paketart filtern">
+              <FilterButton active={kindFilter === 'all'} onClick={() => setKindFilter('all')} icon={<Boxes size={15} />} label="Alle" />
+              <FilterButton active={kindFilter === 'application'} onClick={() => setKindFilter('application')} icon={<AppWindow size={15} />} label="Apps" />
+              <FilterButton active={kindFilter === 'library'} onClick={() => setKindFilter('library')} icon={<LibraryBig size={15} />} label="Bibliotheken" />
+              <FilterButton active={kindFilter === 'system'} onClick={() => setKindFilter('system')} icon={<Cpu size={15} />} label="System" />
+            </div>
+          </div>
+
+          <div className="secondary-toolbar">
+            <div className="source-tabs" role="tablist" aria-label="Paketquelle">
+              {(['all', 'apt', 'flatpak', 'snap'] as const).map((source) => {
+                if (source !== 'all' && data && !data.availableSources[source]) return null
+                return (
+                  <button
+                    key={source}
+                    type="button"
+                    role="tab"
+                    aria-selected={sourceFilter === source}
+                    className={sourceFilter === source ? 'source-tab active' : 'source-tab'}
+                    onClick={() => setSourceFilter(source)}
+                  >
+                    {source === 'all' ? 'Alle Quellen' : sourceLabels[source]}
+                    <span>{sourceCounts[source]}</span>
+                  </button>
+                )
+              })}
+            </div>
+
+            <label className="install-filter">
+              <Layers3 size={15} />
+              <select value={installFilter} onChange={(event) => setInstallFilter(event.target.value as InstallFilter)}>
+                <option value="all">Jeder Installationsstatus</option>
+                <option value="manual">Manuell installiert</option>
+                <option value="auto">Automatische Abhängigkeit</option>
+              </select>
+            </label>
+          </div>
+
+          {error && (
+            <div className="error-banner" role="alert">
+              <strong>Paketliste konnte nicht geladen werden</strong>
+              <span>{error}</span>
+              <button type="button" className="button button-secondary" onClick={() => void loadData()}>Erneut versuchen</button>
+            </div>
+          )}
+
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Paket</th>
+                  <th>Quelle</th>
+                  <th>Art</th>
+                  <th>Version</th>
+                  <th>Größe</th>
+                  <th>Status</th>
+                  <th><span className="sr-only">Aktionen</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {visiblePackages.map((pkg) => (
+                  <PackageRow
+                    key={pkg.id}
+                    pkg={pkg}
+                    onUninstall={() => setUninstallTarget(pkg)}
+                  />
+                ))}
+              </tbody>
+            </table>
+
+            {loading && (
+              <div className="table-state">
+                <LoaderCircle className="spin" size={28} />
+                <strong>Installierte Pakete werden gelesen</strong>
+                <span>APT, Flatpak und Snap werden geprüft …</span>
+              </div>
+            )}
+
+            {!loading && !error && visiblePackages.length === 0 && (
+              <div className="table-state empty">
+                <Search size={30} />
+                <strong>Keine passenden Pakete gefunden</strong>
+                <span>Passe Suche oder Filter an.</span>
+              </div>
+            )}
+          </div>
+
+          <div className="pagination">
+            <span>
+              {filteredPackages.length === 0
+                ? '0 Pakete'
+                : `${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, filteredPackages.length)} von ${filteredPackages.length.toLocaleString('de-DE')}`}
+            </span>
+            <div>
+              <button
+                type="button"
+                className="icon-button pagination-button"
+                onClick={() => setPage((current) => Math.max(1, current - 1))}
+                disabled={page <= 1}
+                aria-label="Vorherige Seite"
+              >
+                <ChevronLeft size={18} />
+              </button>
+              <span>Seite {page} / {pageCount}</span>
+              <button
+                type="button"
+                className="icon-button pagination-button"
+                onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
+                disabled={page >= pageCount}
+                aria-label="Nächste Seite"
+              >
+                <ChevronRight size={18} />
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <footer className="footer">
+          <ShieldCheck size={15} />
+          <span>Deep Uninstaller fragt nie pauschal nach Root. Nur der bestätigte Löschvorgang wird erhöht.</span>
+        </footer>
+      </main>
+
+      {uninstallTarget && (
+        <UninstallDialog
+          key={uninstallTarget.id}
+          pkg={uninstallTarget}
+          onClose={() => setUninstallTarget(null)}
+          onComplete={handleUninstallComplete}
+        />
+      )}
+    </div>
+  )
+}
+
+function StatCard({
+  icon,
+  label,
+  value,
+  tone
+}: {
+  icon: React.ReactNode
+  label: string
+  value: string
+  tone: 'green' | 'blue' | 'amber' | 'violet'
+}) {
+  return (
+    <article className="stat-card">
+      <div className={`stat-icon ${tone}`}>{icon}</div>
+      <div>
+        <span>{label}</span>
+        <strong>{value}</strong>
+      </div>
+    </article>
+  )
+}
+
+function FilterButton({
+  active,
+  onClick,
+  icon,
+  label
+}: {
+  active: boolean
+  onClick: () => void
+  icon: React.ReactNode
+  label: string
+}) {
+  return (
+    <button type="button" className={active ? 'filter-button active' : 'filter-button'} onClick={onClick}>
+      {icon}
+      {label}
+    </button>
+  )
+}
+
+function PackageRow({ pkg, onUninstall }: { pkg: InstalledPackage; onUninstall: () => void }) {
+  return (
+    <tr>
+      <td>
+        <div className="package-name-cell">
+          <div className={`package-icon ${pkg.kind}`}>
+            {pkg.kind === 'application' ? <AppWindow size={18} /> : pkg.kind === 'library' ? <LibraryBig size={18} /> : <Package size={18} />}
+          </div>
+          <div className="package-copy">
+            <strong title={pkg.displayName}>{pkg.displayName}</strong>
+            <span title={pkg.description}>{pkg.description}</span>
+            <small>{pkg.name}{pkg.architecture !== '—' ? ` · ${pkg.architecture}` : ''}</small>
+          </div>
+        </div>
+      </td>
+      <td><span className={`source-badge ${pkg.source}`}>{sourceLabels[pkg.source]}</span></td>
+      <td><span className={`kind-label ${pkg.kind}`}>{kindLabels[pkg.kind]}</span></td>
+      <td className="version-cell">{pkg.version}</td>
+      <td className="size-cell">{formatBytes(pkg.sizeBytes)}</td>
+      <td>
+        <div className="status-cell">
+          {pkg.isProtected ? (
+            <span className="status-badge protected"><LockKeyhole size={12} /> Geschützt</span>
+          ) : pkg.isManual ? (
+            <span className="status-badge manual"><Check size={12} /> Manuell</span>
+          ) : (
+            <span className="status-badge auto">Automatisch</span>
+          )}
+        </div>
+      </td>
+      <td className="action-cell">
+        <button
+          type="button"
+          className="uninstall-button"
+          onClick={onUninstall}
+          disabled={pkg.isProtected}
+          title={pkg.isProtected ? 'Systemkritisches Paket – geschützt' : `${pkg.displayName} tief deinstallieren`}
+        >
+          <Trash2 size={15} />
+          <span>Deinstallieren</span>
+        </button>
+      </td>
+    </tr>
+  )
+}

@@ -1,0 +1,25 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import type {
+  DesktopApi,
+  PackageListResult,
+  SystemInfo,
+  UninstallPreview,
+  UninstallProgress,
+  UninstallRequest
+} from '../shared/types'
+
+const api: DesktopApi = {
+  listPackages: () => ipcRenderer.invoke('packages:list') as Promise<PackageListResult>,
+  previewUninstall: (packageIds) =>
+    ipcRenderer.invoke('uninstall:preview', packageIds) as Promise<UninstallPreview>,
+  executeUninstall: (request: UninstallRequest) =>
+    ipcRenderer.invoke('uninstall:execute', request) as Promise<{ success: boolean; message: string }>,
+  getSystemInfo: () => ipcRenderer.invoke('system:info') as Promise<SystemInfo>,
+  onUninstallProgress: (callback: (event: UninstallProgress) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: UninstallProgress): void => callback(progress)
+    ipcRenderer.on('uninstall:progress', listener)
+    return () => ipcRenderer.removeListener('uninstall:progress', listener)
+  }
+}
+
+contextBridge.exposeInMainWorld('packageUninstaller', api)

@@ -1,0 +1,69 @@
+{
+  "name": "deep-uninstaller",
+  "version": "0.1.0",
+  "description": "Sicherer Deep-Uninstaller für Linux Mint",
+  "author": {
+    "name": "Dominik",
+    "email": "dominik@localhost"
+  },
+  "homepage": "https://example.invalid/deep-uninstaller",
+  "license": "MIT",
+  "main": "./out/main/index.js",
+  "desktopName": "deep-uninstaller",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && electron-vite build",
+    "build:linux": "npm run build && electron-builder --linux AppImage deb"
+  },
+  "dependencies": {
+    "lucide-react": "0.468.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "electron-vite": "6.0.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.0"
+  },
+  "build": {
+    "appId": "dev.dominik.deepuninstaller",
+    "productName": "Deep Uninstaller",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**/*",
+      "package.json"
+    ],
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Utility",
+      "icon": "resources/icon.png",
+      "syncDesktopName": true,
+      "desktop": {
+        "entry": {
+          "Name": "Deep Uninstaller",
+          "Comment": "Installierte Pakete prüfen und sicher tief deinstallieren"
+        }
+      }
+    },
+    "deb": {
+      "depends": [
+        "pkexec",
+        "apt",
+        "dpkg"
+      ]
+    }
+  }
+}
