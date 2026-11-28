@@ -14,6 +14,7 @@ export interface InstalledPackage {
   section: string
   homepage: string
   kind: PackageKind
+  isMintStandard: boolean
   isManual: boolean
   isEssential: boolean
   isProtected: boolean

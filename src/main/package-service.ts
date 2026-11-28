@@ -9,6 +9,7 @@ import type {
 } from '../shared/types'
 import { commandExists, runCommand, runSuccessful } from './command-runner'
 import { basePackageName, isProtectedPackage } from './protected-packages'
+import { isMintStandardPackage } from './mint-standard-packages'
 
 let applicationPackageCache: Promise<Set<string>> | undefined
 
@@ -123,6 +124,7 @@ async function listAptPackages(): Promise<InstalledPackage[]> {
       section: section || '—',
       homepage: homepage || '',
       kind,
+      isMintStandard: isMintStandardPackage(name, 'apt'),
       isManual: manual.has(name) || manual.has(base),
       isEssential,
       isProtected: isProtectedPackage(name, 'apt', isEssential, priority)
@@ -177,6 +179,7 @@ async function listFlatpakPackages(): Promise<InstalledPackage[]> {
       section: 'Flatpak',
       homepage: '',
       kind: 'application',
+      isMintStandard: false,
       isManual: true,
       isEssential: false,
       isProtected: isProtectedPackage(name, 'flatpak', false)
@@ -210,6 +213,7 @@ async function listSnapPackages(): Promise<InstalledPackage[]> {
       kind: /^(core|core\d+|bare|snapd|gnome-\d+-\d+|kde-frameworks-\d+)$/.test(name)
         ? 'system'
         : 'application',
+      isMintStandard: false,
       isManual: true,
       isEssential: false,
       isProtected: isProtectedPackage(name, 'snap', false)

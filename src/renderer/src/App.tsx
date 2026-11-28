@@ -8,6 +8,7 @@ import {
   Cpu,
   HardDrive,
   Layers3,
+  Leaf,
   LibraryBig,
   LoaderCircle,
   LockKeyhole,
@@ -55,6 +56,7 @@ export default function App() {
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all')
   const [kindFilter, setKindFilter] = useState<KindFilter>('all')
   const [installFilter, setInstallFilter] = useState<InstallFilter>('all')
+  const [standardOnly, setStandardOnly] = useState(false)
   const [page, setPage] = useState(1)
   const [uninstallTarget, setUninstallTarget] = useState<InstalledPackage | null>(null)
 
@@ -85,7 +87,7 @@ export default function App() {
 
   useEffect(() => {
     setPage(1)
-  }, [query, sourceFilter, kindFilter, installFilter])
+  }, [query, sourceFilter, kindFilter, installFilter, standardOnly])
 
   const filteredPackages = useMemo(() => {
     if (!data) return []
@@ -95,13 +97,14 @@ export default function App() {
       if (kindFilter !== 'all' && pkg.kind !== kindFilter) return false
       if (installFilter === 'manual' && !pkg.isManual) return false
       if (installFilter === 'auto' && pkg.isManual) return false
+      if (standardOnly && !pkg.isMintStandard) return false
       if (!normalizedQuery) return true
       return [pkg.name, pkg.displayName, pkg.description, pkg.section, pkg.version]
         .join(' ')
         .toLocaleLowerCase('de')
         .includes(normalizedQuery)
     })
-  }, [data, query, sourceFilter, kindFilter, installFilter])
+  }, [data, query, sourceFilter, kindFilter, installFilter, standardOnly])
 
   const pageCount = Math.max(1, Math.ceil(filteredPackages.length / pageSize))
   const visiblePackages = filteredPackages.slice((page - 1) * pageSize, page * pageSize)
@@ -218,6 +221,7 @@ export default function App() {
               <FilterButton active={kindFilter === 'application'} onClick={() => setKindFilter('application')} icon={<AppWindow size={15} />} label="Apps" />
               <FilterButton active={kindFilter === 'library'} onClick={() => setKindFilter('library')} icon={<LibraryBig size={15} />} label="Bibliotheken" />
               <FilterButton active={kindFilter === 'system'} onClick={() => setKindFilter('system')} icon={<Cpu size={15} />} label="System" />
+              <FilterButton active={standardOnly} onClick={() => setStandardOnly((value) => !value)} icon={<Leaf size={15} />} label="Mint-Standard" />
             </div>
           </div>
 
@@ -398,7 +402,12 @@ function PackageRow({ pkg, onUninstall }: { pkg: InstalledPackage; onUninstall: 
             {pkg.kind === 'application' ? <AppWindow size={18} /> : pkg.kind === 'library' ? <LibraryBig size={18} /> : <Package size={18} />}
           </div>
           <div className="package-copy">
-            <strong title={pkg.displayName}>{pkg.displayName}</strong>
+            <div className="package-title-line">
+              <strong title={pkg.displayName}>{pkg.displayName}</strong>
+              {pkg.isMintStandard && (
+                <span className="mint-standard-badge"><Leaf size={10} /> Mint-Standard</span>
+              )}
+            </div>
             <span title={pkg.description}>{pkg.description}</span>
             <small>{pkg.name}{pkg.architecture !== '—' ? ` · ${pkg.architecture}` : ''}</small>
           </div>

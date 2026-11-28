@@ -615,27 +615,53 @@ tbody tr:last-child td {
   gap: 3px;
 }
 
-.package-copy strong,
-.package-copy span,
-.package-copy small {
+.package-title-line {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.package-copy > strong,
+.package-copy > span,
+.package-copy > small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.package-copy strong {
+.package-title-line strong {
+  min-width: 0;
+  overflow: hidden;
   color: #e0e7e1;
   font-size: 12px;
   font-weight: 610;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.package-copy span {
+.mint-standard-badge {
+  padding: 3px 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  border: 1px solid #36503d;
+  border-radius: 5px;
+  background: #1b2b21;
+  color: #a8d9b7;
+  font-size: 8px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.package-copy > span {
   max-width: 420px;
   color: #7f8c82;
   font-size: 10px;
 }
 
-.package-copy small {
+.package-copy > small {
   color: #59665d;
   font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 9px;
