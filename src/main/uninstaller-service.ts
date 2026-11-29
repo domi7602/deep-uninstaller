@@ -237,7 +237,7 @@ export async function executeUninstall(
     if (aptTargets.length > 0) {
       logger.update(
         'APT-Deinstallation',
-        'Administratorrechte werden angefordert. Bitte bestätige den Systemdialog.',
+        'Administratorrechte werden über pkexec angefordert. Falls ein Systemdialog erscheint, bestätige ihn.',
         20
       )
       const names = aptTargets.map((pkg) => pkg.name)
@@ -264,7 +264,7 @@ export async function executeUninstall(
       }
       logger.update(
         'Paketquellen',
-        'Drittanbieter-Paketquellen und Schlüssel werden entfernt. Bestätige gegebenenfalls den Systemdialog.',
+        'Drittanbieter-Paketquellen und Schlüssel werden entfernt. Falls ein Systemdialog erscheint, bestätige ihn.',
         68
       )
       const removal = await removeRepositories(request.repositoryIds, (message) => {

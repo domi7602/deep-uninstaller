@@ -262,7 +262,7 @@ export default function RepositoryDialog({
             <div className="dialog-state">
               <LoaderCircle className="spin" size={34} />
               <strong>Administratorrechte werden angefordert</strong>
-              <span>Bitte bestätige den Systemdialog. Anschließend werden die Quelldateien entfernt.</span>
+              <span>Falls ein Systemdialog erscheint, bestätige ihn. Anschließend werden die Quelldateien entfernt.</span>
             </div>
           )}
         </div>

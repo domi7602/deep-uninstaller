@@ -468,7 +468,7 @@ function ProgressPanel({ progress }: { progress: UninstallProgress }) {
       </div>
       <div className="process-note">
         <ShieldCheck size={16} />
-        Bitte schließe die App nicht. Der Systemdialog für Administratorrechte kann separat erscheinen.
+        Bitte schließe die App nicht. Falls ein Systemdialog für Administratorrechte erscheint, kannst du ihn separat bestätigen.
       </div>
     </div>
   )
