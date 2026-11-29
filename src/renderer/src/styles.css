@@ -1621,3 +1621,41 @@ tbody tr:last-child td {
   background: #191f1b;
   font-size: 9px;
 }
+
+/* --- Konfigurationsreste (0.4.0) --- */
+.count-badge {
+  min-width: 18px;
+  padding: 2px 6px;
+  border-radius: 9px;
+  background: #3a3020;
+  color: #e0c184;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.hero-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.residue-icon {
+  color: var(--amber);
+  background: #2a2418;
+}
+
+.residue-version {
+  margin-left: 5px;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 500;
+}
+
+.repo-warning code {
+  padding: 1px 4px;
+  border: 1px solid #3a3221;
+  border-radius: 4px;
+  background: #1b1811;
+  font-size: 9px;
+}

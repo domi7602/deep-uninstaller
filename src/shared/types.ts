@@ -68,6 +68,28 @@ export interface RepositoryRemovalResult {
   removedKeyrings: string[]
 }
 
+/** Paket im dpkg-Zustand "rc": deinstalliert, aber Eintrag/Konfiguration noch vorhanden. */
+export interface ConfigResidue {
+  id: string
+  name: string
+  version: string
+  summary: string
+  /** Noch vorhandene, vom Paket registrierte Dateien (maximal 100). */
+  files: string[]
+  fileCount: number
+  sizeBytes: number
+}
+
+export interface ResidueScanResult {
+  residues: ConfigResidue[]
+  scannedAt: string
+}
+
+export interface ResiduePurgeResult {
+  removed: string[]
+  freedBytes: number
+}
+
 export interface UninstallPreview {
   packageIds: string[]
   targets: InstalledPackage[]
@@ -108,6 +130,8 @@ export interface DesktopApi {
   executeUninstall: (request: UninstallRequest) => Promise<{ success: boolean; message: string }>
   listRepositories: () => Promise<RepositoryScanResult>
   removeRepositories: (ids: string[]) => Promise<RepositoryRemovalResult>
+  listConfigResidues: () => Promise<ResidueScanResult>
+  purgeConfigResidues: (ids: string[]) => Promise<ResiduePurgeResult>
   getSystemInfo: () => Promise<SystemInfo>
   onUninstallProgress: (
     callback: (event: UninstallProgress) => void

@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Cpu,
+  FileClock,
   Globe,
   HardDrive,
   Layers3,
@@ -29,6 +30,7 @@ import type {
 import { formatBytes, formatTime } from './format'
 import UninstallDialog from './components/UninstallDialog'
 import RepositoryDialog from './components/RepositoryDialog'
+import ResidueDialog from './components/ResidueDialog'
 
 type SourceFilter = 'all' | PackageSource
 type KindFilter = 'all' | PackageKind
@@ -62,6 +64,8 @@ export default function App() {
   const [page, setPage] = useState(1)
   const [uninstallTarget, setUninstallTarget] = useState<InstalledPackage | null>(null)
   const [showRepositories, setShowRepositories] = useState(false)
+  const [showResidues, setShowResidues] = useState(false)
+  const [residueCount, setResidueCount] = useState(0)
 
   const loadData = useCallback(async (showRefreshState = false) => {
     if (showRefreshState) setRefreshing(true)
@@ -70,12 +74,14 @@ export default function App() {
 
     try {
       if (!window.packageUninstaller) throw new Error('Die Desktop-Schnittstelle ist nicht verfügbar.')
-      const [packageData, info] = await Promise.all([
+      const [packageData, info, residueData] = await Promise.all([
         window.packageUninstaller.listPackages(),
-        window.packageUninstaller.getSystemInfo()
+        window.packageUninstaller.getSystemInfo(),
+        window.packageUninstaller.listConfigResidues().catch(() => null)
       ])
       setData(packageData)
       setSystemInfo(info)
+      if (residueData) setResidueCount(residueData.residues.length)
     } catch (loadError) {
       setError((loadError as Error).message)
     } finally {
@@ -170,6 +176,15 @@ export default function App() {
             </p>
           </div>
           <div className="hero-actions">
+            <button
+              className="button button-secondary"
+              type="button"
+              onClick={() => setShowResidues(true)}
+            >
+              <FileClock size={17} />
+              Konfigurationsreste
+              {residueCount > 0 && <span className="count-badge">{residueCount}</span>}
+            </button>
             <button
               className="button button-secondary"
               type="button"
@@ -365,6 +380,13 @@ export default function App() {
       {showRepositories && (
         <RepositoryDialog
           onClose={() => setShowRepositories(false)}
+          onRemoved={() => void loadData(true)}
+        />
+      )}
+
+      {showResidues && (
+        <ResidueDialog
+          onClose={() => setShowResidues(false)}
           onRemoved={() => void loadData(true)}
         />
       )}

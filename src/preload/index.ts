@@ -4,6 +4,8 @@ import type {
   PackageListResult,
   RepositoryRemovalResult,
   RepositoryScanResult,
+  ResiduePurgeResult,
+  ResidueScanResult,
   SystemInfo,
   UninstallPreview,
   UninstallProgress,
@@ -19,6 +21,9 @@ const api: DesktopApi = {
   listRepositories: () => ipcRenderer.invoke('repositories:list') as Promise<RepositoryScanResult>,
   removeRepositories: (ids: string[]) =>
     ipcRenderer.invoke('repositories:remove', ids) as Promise<RepositoryRemovalResult>,
+  listConfigResidues: () => ipcRenderer.invoke('residues:list') as Promise<ResidueScanResult>,
+  purgeConfigResidues: (ids: string[]) =>
+    ipcRenderer.invoke('residues:purge', ids) as Promise<ResiduePurgeResult>,
   getSystemInfo: () => ipcRenderer.invoke('system:info') as Promise<SystemInfo>,
   onUninstallProgress: (callback: (event: UninstallProgress) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, progress: UninstallProgress): void => callback(progress)

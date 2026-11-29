@@ -4,6 +4,8 @@ Electron-basierter Paket-Uninstaller für Linux Mint. Die App listet installiert
 
 Seit 0.3.0 erkennt die App zusätzlich Drittanbieter-Paketquellen in `/etc/apt/sources.list.d` samt zugehöriger Schlüssel. Sie zeigt, welche installierten Pakete eine Quelle nutzen, und entfernt nur ausdrücklich ausgewählte Quelldateien – gemeinsam genutzte Schlüssel bleiben erhalten.
 
+Seit 0.4.0 findet sie außerdem Pakete im dpkg-Zustand `rc` (deinstalliert, aber Datenbankeintrag oder Konfiguration noch vorhanden). Angezeigt werden nur paketregistrierte Dateien; eigene Dateien unter `~/.config` und `~/.local/share` bleiben unberührt.
+
 Getestet unter Linux Mint 22.3 Zena mit X-Cinnamon. Linux-Mint-Standardprogramme werden mit einem eigenen Filter und Badge gekennzeichnet.
 
 ## Entwicklung
@@ -30,14 +32,14 @@ Die fertigen Pakete entstehen in `release/`:
 Starten der AppImage:
 
 ```bash
-chmod +x "Deep Uninstaller-0.3.0.AppImage"
-./"Deep Uninstaller-0.3.0.AppImage"
+chmod +x "Deep Uninstaller-0.4.0.AppImage"
+./"Deep Uninstaller-0.4.0.AppImage"
 ```
 
 Installieren der Debian-Datei:
 
 ```bash
-sudo apt install ./deep-uninstaller_0.3.0_amd64.deb
+sudo apt install ./deep-uninstaller_0.4.0_amd64.deb
 ```
 
 ## Sicherheitskonzept
