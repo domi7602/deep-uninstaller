@@ -9,7 +9,9 @@ import {
   Database,
   FileClock,
   Folder,
+  Globe,
   HardDrive,
+  KeyRound,
   LoaderCircle,
   LockKeyhole,
   PackageCheck,
@@ -22,6 +24,7 @@ import {
 import type {
   InstalledPackage,
   LeftoverCandidate,
+  RepositoryCandidate,
   UninstallPreview,
   UninstallProgress
 } from '@shared/types'
@@ -47,6 +50,7 @@ export default function UninstallDialog({
   const [phase, setPhase] = useState<Phase>('loading')
   const [preview, setPreview] = useState<UninstallPreview | null>(null)
   const [selectedLeftovers, setSelectedLeftovers] = useState<Set<string>>(new Set())
+  const [selectedRepositories, setSelectedRepositories] = useState<Set<string>>(new Set())
   const [cleanCache, setCleanCache] = useState(false)
   const [confirmed, setConfirmed] = useState(false)
   const [error, setError] = useState('')
@@ -65,6 +69,17 @@ export default function UninstallDialog({
             result.leftovers
               .filter((item) => item.kind !== 'data' || !item.shared)
               .map((item) => item.id)
+          )
+        )
+        const baseName = pkg.name.split(':')[0]
+        setSelectedRepositories(
+          new Set(
+            result.repositories
+              .filter(
+                (repo) =>
+                  repo.removable && repo.usedBy.every((name) => name === baseName)
+              )
+              .map((repo) => repo.id)
           )
         )
         setPhase(result.blocked ? 'blocked' : 'ready')
@@ -96,6 +111,15 @@ export default function UninstallDialog({
     })
   }
 
+  const toggleRepository = (id: string) => {
+    setSelectedRepositories((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
   const startUninstall = async () => {
     if (!confirmed || !preview || preview.blocked) return
     setPhase('running')
@@ -112,6 +136,7 @@ export default function UninstallDialog({
       const result = await window.packageUninstaller.executeUninstall({
         packageIds: [pkg.id],
         leftoverIds: [...selectedLeftovers],
+        repositoryIds: [...selectedRepositories],
         cleanCache
       })
       if (result.success) setPhase('success')
@@ -250,6 +275,31 @@ export default function UninstallDialog({
                 )}
               </div>
 
+              {preview.repositories.length > 0 && (
+                <div className="plan-section">
+                  <div className="section-title">
+                    <Globe size={17} />
+                    <h3>Paketquelle und Schlüssel</h3>
+                    <span>{preview.repositories.length}</span>
+                  </div>
+                  <p className="section-description">
+                    Dieses Paket stammt aus einer Drittanbieter-Quelle. Du kannst die Quelle mit entfernen,
+                    wenn keine anderen installierten Pakete sie benötigen.
+                  </p>
+                  <div className="leftover-list">
+                    {preview.repositories.map((repo) => (
+                      <RepositoryRow
+                        key={repo.id}
+                        repo={repo}
+                        packageName={pkg.name.split(':')[0]}
+                        checked={selectedRepositories.has(repo.id)}
+                        onToggle={() => toggleRepository(repo.id)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <label className="cache-option">
                 <input type="checkbox" checked={cleanCache} onChange={(event) => setCleanCache(event.target.checked)} />
                 <HardDrive size={17} />
@@ -288,7 +338,7 @@ export default function UninstallDialog({
           {phase === 'success' && (
             <div className="dialog-state success-state">
               <CheckCircle2 size={48} />
-              <strong>Tief deinstallation abgeschlossen</strong>
+              <strong>Tiefdeinstallation abgeschlossen</strong>
               <p>{pkg.displayName} wurde entfernt. Systemkonfiguration und ausgewählte Daten wurden bereinigt.</p>
               <button type="button" className="button button-primary" onClick={onComplete}>
                 <RefreshIcon /> Paketliste aktualisieren
@@ -350,6 +400,52 @@ function LeftoverRow({
         <small>{leftoverLabels[item.kind]} · {formatBytes(item.sizeBytes)}{item.note ? ` · ${item.note}` : ''}</small>
       </span>
       {item.shared && <span className="shared-badge">Achtung</span>}
+    </label>
+  )
+}
+
+function RepositoryRow({
+  repo,
+  packageName,
+  checked,
+  onToggle
+}: {
+  repo: RepositoryCandidate
+  packageName: string
+  checked: boolean
+  onToggle: () => void
+}) {
+  const others = repo.usedBy.filter((name) => name !== packageName)
+  const sharedNote =
+    others.length === 0
+      ? 'Wird nur von diesem Paket genutzt.'
+      : `Auch genutzt von: ${others.slice(0, 3).join(', ')}${others.length > 3 ? ` + ${others.length - 3} weitere` : ''}`
+  const keyrings = repo.keyrings.map((path) => path.split('/').pop() ?? path)
+
+  return (
+    <label className={`leftover-row repo-row ${checked ? 'selected' : ''} ${repo.removable ? '' : 'disabled'}`}>
+      <input type="checkbox" checked={checked} onChange={onToggle} disabled={!repo.removable} />
+      <span className="leftover-icon repo-icon"><Globe size={16} /></span>
+      <span className="leftover-copy">
+        <strong>{repo.label || repo.uris.join(', ')}</strong>
+        <small>{repo.file}</small>
+        <small>
+          {repo.suites.join(' ') || '—'}
+          {repo.components.length > 0 ? `/${repo.components.join(' ')}` : ''}
+          {keyrings.length > 0 ? ` · ${keyrings.join(', ')}` : ''}
+        </small>
+        <small className={others.length > 0 ? 'repo-note' : undefined}>
+          {others.length > 0 && <KeyRound size={12} />} {sharedNote}
+        </small>
+        {!repo.removable && repo.blockedReason && (
+          <small className="repo-blocked">{repo.blockedReason}</small>
+        )}
+        {repo.sharedKeyrings.length > 0 && (
+          <small className="repo-note">Schlüssel wird auch von anderen Quellen genutzt und bleibt erhalten.</small>
+        )}
+      </span>
+      {others.length > 0 && <span className="repo-badge used">geteilt</span>}
+      {!repo.removable && <span className="repo-badge blocked">manuell</span>}
     </label>
   )
 }

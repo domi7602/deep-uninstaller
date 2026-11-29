@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Cpu,
+  Globe,
   HardDrive,
   Layers3,
   Leaf,
@@ -27,6 +28,7 @@ import type {
 } from '@shared/types'
 import { formatBytes, formatTime } from './format'
 import UninstallDialog from './components/UninstallDialog'
+import RepositoryDialog from './components/RepositoryDialog'
 
 type SourceFilter = 'all' | PackageSource
 type KindFilter = 'all' | PackageKind
@@ -59,6 +61,7 @@ export default function App() {
   const [standardOnly, setStandardOnly] = useState(false)
   const [page, setPage] = useState(1)
   const [uninstallTarget, setUninstallTarget] = useState<InstalledPackage | null>(null)
+  const [showRepositories, setShowRepositories] = useState(false)
 
   const loadData = useCallback(async (showRefreshState = false) => {
     if (showRefreshState) setRefreshing(true)
@@ -166,15 +169,25 @@ export default function App() {
               nicht mehr benötigten Abhängigkeiten.
             </p>
           </div>
-          <button
-            className="button button-secondary refresh-button"
-            type="button"
-            onClick={() => void loadData(true)}
-            disabled={loading || refreshing}
-          >
-            <RefreshCw size={17} className={refreshing ? 'spin' : ''} />
-            {refreshing ? 'Aktualisiere …' : 'Neu laden'}
-          </button>
+          <div className="hero-actions">
+            <button
+              className="button button-secondary"
+              type="button"
+              onClick={() => setShowRepositories(true)}
+            >
+              <Globe size={17} />
+              Paketquellen
+            </button>
+            <button
+              className="button button-secondary refresh-button"
+              type="button"
+              onClick={() => void loadData(true)}
+              disabled={loading || refreshing}
+            >
+              <RefreshCw size={17} className={refreshing ? 'spin' : ''} />
+              {refreshing ? 'Aktualisiere …' : 'Neu laden'}
+            </button>
+          </div>
         </section>
 
         <section className="stats-grid" aria-label="Systemübersicht">
@@ -346,6 +359,13 @@ export default function App() {
           pkg={uninstallTarget}
           onClose={() => setUninstallTarget(null)}
           onComplete={handleUninstallComplete}
+        />
+      )}
+
+      {showRepositories && (
+        <RepositoryDialog
+          onClose={() => setShowRepositories(false)}
+          onRemoved={() => void loadData(true)}
         />
       )}
     </div>

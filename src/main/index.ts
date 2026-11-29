@@ -53,7 +53,10 @@ function createWindow(): void {
   })
 }
 
-if (!app.requestSingleInstanceLock()) {
+if (process.argv.includes('--version')) {
+  console.log(`deep-uninstaller ${app.getVersion()}`)
+  app.exit(0)
+} else if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', () => {

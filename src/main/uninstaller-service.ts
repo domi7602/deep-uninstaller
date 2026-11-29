@@ -1,6 +1,7 @@
 import type {
   InstalledPackage,
   PackageListResult,
+  RepositoryCandidate,
   UninstallPreview,
   UninstallProgress,
   UninstallRequest
@@ -15,6 +16,11 @@ import {
 } from './package-service'
 import { basePackageName, isProtectedPackage, parsePackageId } from './protected-packages'
 import { removeLeftovers, scanLeftovers } from './leftover-service'
+import {
+  invalidateRepositoryCache,
+  removeRepositories,
+  scanRepositories
+} from './repository-service'
 
 let cachedPackages: { data: PackageListResult; expiresAt: number } | undefined
 let operationInProgress = false
@@ -125,11 +131,34 @@ export async function previewUninstall(packageIds: string[]): Promise<UninstallP
     )
   }
 
+  let repositories: RepositoryCandidate[] = []
+  if (!blocked && aptTargets.length > 0) {
+    try {
+      const scan = await scanRepositories({
+        installedPackages: packageList.packages
+          .filter((pkg) => pkg.source === 'apt')
+          .map((pkg) => pkg.name)
+      })
+      const selectedNames = new Set(aptTargets.map((pkg) => basePackageName(pkg.name)))
+      repositories = scan.repositories.filter((repo) =>
+        repo.usedBy.some((name) => selectedNames.has(name))
+      )
+      if (repositories.length > 0) {
+        warnings.push(
+          'Die ausgewählten Pakete stammen aus Drittanbieter-Paketquellen. Diese können nach der Deinstallation mit entfernt werden, sofern keine anderen Pakete sie benötigen.'
+        )
+      }
+    } catch (error) {
+      warnings.push(`Paketquellen konnten nicht geprüft werden: ${(error as Error).message}`)
+    }
+  }
+
   return {
     packageIds: validIds,
     targets,
     removedPackages: [...removedPackages].sort((a, b) => a.localeCompare(b)),
     leftovers,
+    repositories,
     commands,
     warnings,
     blocked
@@ -186,6 +215,13 @@ export async function executeUninstall(
       throw new Error('Ungültige Auswahl der Benutzerdaten.')
     }
     if (typeof request.cleanCache !== 'boolean') throw new Error('Ungültige Cache-Option.')
+    if (
+      !Array.isArray(request.repositoryIds) ||
+      request.repositoryIds.length > 20 ||
+      request.repositoryIds.some((id) => typeof id !== 'string')
+    ) {
+      throw new Error('Ungültige Auswahl der Paketquellen.')
+    }
 
     logger.update('Vorbereitung', 'Paketliste und Deinstallationsplan werden erneut geprüft …', 5)
     const preview = await previewUninstall(packageIds)
@@ -218,7 +254,28 @@ export async function executeUninstall(
         throw error
       }
       progress = 65
+      invalidateRepositoryCache()
       logger.update('APT abgeschlossen', 'APT-Pakete und nicht mehr benötigte Abhängigkeiten wurden bereinigt.', progress)
+    }
+
+    if (request.repositoryIds.length > 0) {
+      if (aptTargets.length === 0) {
+        throw new Error('Paketquellen können nur zusammen mit APT-Paketen entfernt werden.')
+      }
+      logger.update(
+        'Paketquellen',
+        'Drittanbieter-Paketquellen und Schlüssel werden entfernt. Bestätige gegebenenfalls den Systemdialog.',
+        68
+      )
+      const removal = await removeRepositories(request.repositoryIds, (message) => {
+        logger.append(message)
+        logger.update('Paketquellen', 'Paketquellen werden entfernt …', 70)
+      })
+      logger.update(
+        'Paketquellen',
+        `${removal.removedFiles.length} ${removal.removedFiles.length === 1 ? 'Quelldatei' : 'Quelldateien'} und ${removal.removedKeyrings.length} ${removal.removedKeyrings.length === 1 ? 'Schlüsseldatei' : 'Schlüsseldateien'} entfernt.`,
+        72
+      )
     }
 
     if (flatpakTargets.length > 0) {

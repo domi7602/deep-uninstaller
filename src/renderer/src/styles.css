@@ -1500,3 +1500,124 @@ tbody tr:last-child td {
   .no-leftovers { margin-left: 0; }
   .leftover-copy small { white-space: normal; }
 }
+
+/* --- Drittanbieter-Paketquellen (0.3.0) --- */
+.hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.modal-icon.repo {
+  border-color: rgba(104, 156, 226, 0.22);
+  background: rgba(104, 156, 226, 0.08);
+  color: var(--blue);
+}
+
+.repo-modal {
+  width: min(900px, 100%);
+}
+
+.repo-icon {
+  color: var(--blue);
+  background: #1c2630;
+}
+
+.repo-row {
+  align-items: flex-start;
+}
+
+.repo-row.disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+
+.repo-row .leftover-copy {
+  gap: 3px;
+}
+
+.repo-row .leftover-copy small {
+  overflow: visible;
+  white-space: normal;
+  line-height: 1.45;
+}
+
+.repo-badge {
+  flex-shrink: 0;
+  align-self: center;
+  padding: 4px 7px;
+  border: 1px solid #2f3a32;
+  border-radius: 5px;
+  background: #1d241f;
+  color: #93a298;
+  font-size: 9px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.repo-badge.unused {
+  border-color: rgba(121, 226, 161, 0.22);
+  background: rgba(121, 226, 161, 0.07);
+  color: #9fc2aa;
+}
+
+.repo-badge.used {
+  border-color: #473c29;
+  background: #292319;
+  color: #d6b678;
+}
+
+.repo-badge.blocked {
+  color: #8b968e;
+}
+
+.repo-note,
+.repo-blocked {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #d6b678 !important;
+}
+
+.repo-warning {
+  margin-top: 16px;
+  padding: 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  border: 1px solid #473c29;
+  border-radius: 9px;
+  background: #211d15;
+  color: #c9b184;
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+.repo-warning svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: #d6b678;
+}
+
+.repo-empty {
+  margin-left: 0;
+  margin-top: 18px;
+}
+
+.repo-update-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px !important;
+  color: #8fa598 !important;
+  font-size: 10px;
+}
+
+.repo-update-hint code {
+  padding: 2px 5px;
+  border: 1px solid #2d3730;
+  border-radius: 4px;
+  background: #191f1b;
+  font-size: 9px;
+}

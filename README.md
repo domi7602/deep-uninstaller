@@ -2,6 +2,8 @@
 
 Electron-basierter Paket-Uninstaller für Linux Mint. Die App listet installierte APT-, Flatpak- und – sofern vorhanden – Snap-Pakete auf und unterstützt eine bestätigte Deep-Deinstallation.
 
+Seit 0.3.0 erkennt die App zusätzlich Drittanbieter-Paketquellen in `/etc/apt/sources.list.d` samt zugehöriger Schlüssel. Sie zeigt, welche installierten Pakete eine Quelle nutzen, und entfernt nur ausdrücklich ausgewählte Quelldateien – gemeinsam genutzte Schlüssel bleiben erhalten.
+
 Getestet unter Linux Mint 22.3 Zena mit X-Cinnamon. Linux-Mint-Standardprogramme werden mit einem eigenen Filter und Badge gekennzeichnet.
 
 ## Entwicklung
@@ -28,14 +30,14 @@ Die fertigen Pakete entstehen in `release/`:
 Starten der AppImage:
 
 ```bash
-chmod +x "Deep Uninstaller-0.2.0.AppImage"
-./"Deep Uninstaller-0.2.0.AppImage"
+chmod +x "Deep Uninstaller-0.3.0.AppImage"
+./"Deep Uninstaller-0.3.0.AppImage"
 ```
 
 Installieren der Debian-Datei:
 
 ```bash
-sudo apt install ./deep-uninstaller_0.2.0_amd64.deb
+sudo apt install ./deep-uninstaller_0.3.0_amd64.deb
 ```
 
 ## Sicherheitskonzept
@@ -47,5 +49,7 @@ sudo apt install ./deep-uninstaller_0.2.0_amd64.deb
 - Vor jeder Deinstallation wird eine APT-Simulation angezeigt.
 - Administrative Aktionen laufen ausschließlich über `pkexec`.
 - Benutzerdaten werden nur nach ausdrücklicher Auswahl gelöscht.
+- Paketquellen werden anhand der Quelldateien neu bestimmt; der Renderer kann keine eigenen Pfade einschleusen.
+- Gelöscht werden nur Dateien in `sources.list.d` und Schlüssel in den bekannten Keyring-Verzeichnissen, die keine andere Quelle mehr nutzt.
 
 > Eine Deinstallation mit `purge` ist nicht garantiert umkehrbar. Vor dem Ausführen sollte die Vorschau sorgfältig geprüft werden.

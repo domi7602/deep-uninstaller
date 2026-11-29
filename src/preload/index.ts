@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type {
   DesktopApi,
   PackageListResult,
+  RepositoryRemovalResult,
+  RepositoryScanResult,
   SystemInfo,
   UninstallPreview,
   UninstallProgress,
@@ -14,6 +16,9 @@ const api: DesktopApi = {
     ipcRenderer.invoke('uninstall:preview', packageIds) as Promise<UninstallPreview>,
   executeUninstall: (request: UninstallRequest) =>
     ipcRenderer.invoke('uninstall:execute', request) as Promise<{ success: boolean; message: string }>,
+  listRepositories: () => ipcRenderer.invoke('repositories:list') as Promise<RepositoryScanResult>,
+  removeRepositories: (ids: string[]) =>
+    ipcRenderer.invoke('repositories:remove', ids) as Promise<RepositoryRemovalResult>,
   getSystemInfo: () => ipcRenderer.invoke('system:info') as Promise<SystemInfo>,
   onUninstallProgress: (callback: (event: UninstallProgress) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, progress: UninstallProgress): void => callback(progress)
