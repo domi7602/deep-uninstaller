@@ -42,6 +42,12 @@ Installieren der Debian-Datei:
 sudo apt install ./deep-uninstaller_0.4.0_amd64.deb
 ```
 
+## Oberflächentest
+
+`npm run check:ui` testet die **installierte** Version von Deep Uninstaller. Mit `npm run check:ui:build` wird der aktuelle Projektstand gebaut und ohne Installation getestet. Beide Varianten benötigen eine aktive Linux-Desktopsitzung, `agent-desktop` im PATH und das installierte APT-Paket `google-chrome-stable`.
+
+Der Test startet eine eigene App-Instanz mit temporärem Profil, sucht Chrome, öffnet die APT-Vorschau, prüft die Paketliste und die deaktivierte Bestätigung und bricht den Dialog ab. Danach vergleicht er den Paketstatus mit dem Ausgangszustand. Die Suche nutzt kurz Electrons lokale Debug-Schnittstelle; die Testinstanz wird am Ende beendet.
+
 ## Sicherheitskonzept
 
 - Die Renderer-Oberfläche hat keinen direkten Node.js-Zugriff.
