@@ -114,11 +114,17 @@ async function enterSearch(endpoint, text) {
         setter.call(search, '');
         search.dispatchEvent(new Event('input', { bubbles: true }));
         search.focus();
-        return document.activeElement === search;
+        const title = document.querySelector('.brand h1').getBoundingClientRect();
+        const subtitle = document.querySelector('.brand p').getBoundingClientRect();
+        return {
+          focused: document.activeElement === search,
+          stacked: subtitle.top >= title.bottom - 1
+        };
       })()`,
       returnByValue: true
     })
-    assert.equal(result.value, true, 'Das Suchfeld wurde nicht fokussiert.')
+    assert.equal(result.value.focused, true, 'Das Suchfeld wurde nicht fokussiert.')
+    assert.equal(result.value.stacked, true, 'Titel und Untertitel der Kopfzeile müssen untereinander stehen.')
     await send(2, 'Input.insertText', { text })
   } finally {
     socket.close()

@@ -116,6 +116,11 @@ span svg {
   gap: 13px;
 }
 
+.brand > div:last-child {
+  align-items: flex-start;
+  flex-direction: column;
+}
+
 .brand-mark {
   width: 46px;
   height: 46px;
