@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -15,7 +25,26 @@ const searchLabel = 'Pakete suchen'
 const cancelLabel = 'Abbrechen'
 const stateDir = mkdtempSync(join(tmpdir(), 'deep-uninstaller-ui-'))
 const profile = join(stateDir, 'profile')
-const env = { ...process.env, AGENT_DESKTOP_HOME: stateDir }
+const home = join(stateDir, 'home')
+const localArchive = join(stateDir, 'portable-ui-check.tar.gz')
+const localRoot = join(home, '.local', 'opt', 'deep-uninstaller-apps')
+mkdirSync(home, { recursive: true })
+const env = { ...process.env, DEEP_UNINSTALLER_LOCAL_HOME: home, AGENT_DESKTOP_HOME: stateDir }
+
+const sampleSource = join(stateDir, 'sample-source')
+const sampleDir = join(sampleSource, 'portable-ui-check')
+mkdirSync(sampleDir, { recursive: true })
+copyFileSync('/usr/bin/true', join(sampleDir, 'portable-ui-check'))
+chmodSync(join(sampleDir, 'portable-ui-check'), 0o755)
+writeFileSync(join(sampleDir, 'portable-ui-check.desktop'), [
+  '[Desktop Entry]',
+  'Type=Application',
+  'Name=Portable UI Check',
+  'Exec=portable-ui-check',
+  'Terminal=false',
+  ''
+].join('\n'))
+execFileSync('/usr/bin/tar', ['-czf', localArchive, '-C', sampleSource, 'portable-ui-check'])
 
 function desktop(command, ...args) {
   const result = spawnSync('agent-desktop', [command, ...args], {
@@ -99,7 +128,7 @@ async function enterSearch(endpoint, text) {
       const [event] = await once(socket, 'message', { signal })
       const reply = JSON.parse(event.data)
       if (reply.id !== id) continue
-      assert(!reply.error && !reply.result?.exceptionDetails, `Electron: ${method} fehlgeschlagen.`)
+      assert(!reply.error && !reply.result?.exceptionDetails, `Electron: ${method} fehlgeschlagen: ${JSON.stringify(reply.error ?? reply.result?.exceptionDetails)}`)
       return reply.result
     }
   }
@@ -131,6 +160,36 @@ async function enterSearch(endpoint, text) {
   }
 }
 
+async function dropArchive(endpoint, archivePath) {
+  const response = await fetch(new URL('/json/list', endpoint), { signal: AbortSignal.timeout(5000) })
+  const pages = (await response.json()).filter(page =>
+    page.type === 'page' && page.title === appTitle)
+  assert.equal(pages.length, 1, 'Die App muss genau eine passende Electron-Seite bereitstellen.')
+  const pageUrl = new URL(pages[0].webSocketDebuggerUrl)
+  assert.equal(pageUrl.host, endpoint.host)
+  const socket = new WebSocket(pageUrl)
+  async function send(id, method, params) {
+    const signal = AbortSignal.timeout(5000)
+    socket.send(JSON.stringify({ id, method, params }))
+    for (;;) {
+      const [event] = await once(socket, 'message', { signal })
+      const reply = JSON.parse(event.data)
+      if (reply.id !== id) continue
+      assert(!reply.error && !reply.result?.exceptionDetails, `Electron: ${method} fehlgeschlagen: ${JSON.stringify(reply.error ?? reply.result?.exceptionDetails)}`)
+      return reply.result
+    }
+  }
+  try {
+    await once(socket, 'open', { signal: AbortSignal.timeout(5000) })
+    const data = { items: [], files: [archivePath], dragOperationsMask: 1 }
+    await send(1, 'Input.dispatchDragEvent', { type: 'dragEnter', x: 200, y: 200, data })
+    await send(2, 'Input.dispatchDragEvent', { type: 'dragOver', x: 200, y: 200, data })
+    await send(3, 'Input.dispatchDragEvent', { type: 'drop', x: 200, y: 200, data })
+  } finally {
+    socket.close()
+  }
+}
+
 let child
 try {
   const trackedPackages = [targetPackage, appPackage]
@@ -143,7 +202,7 @@ try {
     `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--force-renderer-accessibility'
   ]
   if (fromBuild) launchArgs.push(fileURLToPath(new URL('..', import.meta.url)))
-  child = spawn(executable, launchArgs, { stdio: 'ignore', env: { ...process.env, ELECTRON_RENDERER_URL: '' } })
+  child = spawn(executable, launchArgs, { stdio: 'ignore', env: { ...env, ELECTRON_RENDERER_URL: '' } })
   await once(child, 'spawn')
   const { windowId, endpoint } = await waitForApp(child)
   snapshot(windowId, '--wait-for', `textfield:${searchLabel}`, '--wait-timeout', '6500')
@@ -219,7 +278,47 @@ try {
   assert(findNode(after, 'statictext', targetPackage), 'Die App kehrte nicht zur Chrome-Suche zurück.')
   assert.deepEqual(trackedPackages.map(packageStatus), before,
     'Der Paketstatus oder die Version von Chrome oder Deep Uninstaller hat sich geändert.')
-  console.log(`OK (${fromBuild ? 'Projekt-Build' : 'installierte App'}) – Zweierauswahl und Einzel-Vorschau geprüft und abgebrochen. Paketstatus unverändert.`)
+
+  await dropArchive(endpoint, localArchive)
+  let localPreview = snapshot(windowId, '--wait-for', 'heading:Erkannter Startpunkt', '--wait-timeout', '20000')
+  let localDialog = [...nodes(localPreview)].find(node => node.role === 'dialog')
+  assert(localDialog, 'Die portable Installationsvorschau wurde nicht geöffnet.')
+  assert(findNode(localDialog, 'statictext', 'Portable UI Check'), 'Der Archivname wurde nicht als App-Name übernommen.')
+  const localConfirm = [...nodes(localDialog)].find(node => node.role === 'checkbox')
+  assert(localConfirm?.ref_id, 'Die Installationsbestätigung fehlt.')
+  desktop('click', localConfirm.ref_id)
+  const installButton = findNode(localDialog, 'button', 'Portabel installieren')
+  assert(installButton?.ref_id, 'Der Installationsknopf fehlt.')
+  desktop('click', installButton.ref_id)
+  snapshot(windowId, '--wait-for', 'statictext:Portable App installiert', '--wait-timeout', '20000')
+  assert(existsSync(localRoot), 'Der verwaltete portable App-Ordner wurde nicht angelegt.')
+  assert(readdirSync(localRoot).some(name => name.startsWith('portable-ui-check-')), 'Die portable App wurde nicht installiert.')
+  const doneButton = findNode(snapshot(windowId), 'button', 'Fertig')
+  assert(doneButton?.ref_id, 'Der Abschlussknopf der Installation fehlt.')
+  desktop('click', doneButton.ref_id)
+
+  tree = snapshot(windowId, '--wait-for', 'button:Lokale Apps', '--wait-timeout', '6500')
+  const localAppsButton = [...nodes(tree)].find(node => node.role === 'button' && node.name?.startsWith('Lokale Apps'))
+  assert(localAppsButton?.ref_id, 'Der Knopf für lokale Apps fehlt.')
+  desktop('click', localAppsButton.ref_id)
+  let localAppsTree = snapshot(windowId, '--wait-for', 'statictext:Portable UI Check', '--wait-timeout', '10000')
+  let localAppsDialog = [...nodes(localAppsTree)].find(node => node.role === 'dialog')
+  assert(localAppsDialog, 'Die Liste der lokalen Apps wurde nicht geöffnet.')
+  let removeButton = findNode(localAppsDialog, 'button', 'Entfernen')
+  assert(removeButton?.ref_id, 'Die installierte portable App kann nicht entfernt werden.')
+  desktop('click', removeButton.ref_id)
+  localAppsTree = snapshot(windowId, '--wait-for', 'statictext:Wirklich entfernen?', '--wait-timeout', '6500')
+  localAppsDialog = [...nodes(localAppsTree)].find(node => node.role === 'dialog')
+  removeButton = findNode(localAppsDialog, 'button', 'Entfernen')
+  assert(removeButton?.ref_id, 'Die Entfernungsbestätigung fehlt.')
+  desktop('click', removeButton.ref_id)
+  snapshot(windowId, '--wait-for', 'statictext:Noch keine portablen Apps installiert', '--wait-timeout', '10000')
+  assert(!readdirSync(localRoot).some(name => name.startsWith('portable-ui-check-')), 'Der portable App-Ordner wurde nicht entfernt.')
+  const closeLocalApps = findNode(snapshot(windowId), 'button', 'Schließen')
+  assert(closeLocalApps?.ref_id, 'Die Liste der lokalen Apps kann nicht geschlossen werden.')
+  desktop('click', closeLocalApps.ref_id)
+
+  console.log(`OK (${fromBuild ? 'Projekt-Build' : 'installierte App'}) – Mehrfachauswahl, Einzel-Vorschau und portable tar.gz-Installation/-Entfernung geprüft. Paketstatus unverändert.`)
 } finally {
   try {
     if (child?.pid && child.exitCode === null && child.signalCode === null) {

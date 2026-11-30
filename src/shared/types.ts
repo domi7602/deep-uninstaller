@@ -124,7 +124,61 @@ export interface SystemInfo {
   desktop: string
 }
 
+export interface LocalInstallPreview {
+  id: string
+  name: string
+  archivePath: string
+  archiveName: string
+  sha256: string
+  fileCount: number
+  totalBytes: number
+  entrypointRelative: string
+  targetDir: string
+  desktopEntry: string
+  manifestPath: string
+  iconRelative?: string
+  warnings: string[]
+  blocked: boolean
+  blockReason?: string
+}
+
+export interface LocalApp {
+  id: string
+  name: string
+  installedAt: string
+  targetDir: string
+  desktopEntry?: string
+  entrypoint: string
+  sourceArchive: string
+  sha256: string
+  fileCount: number
+  totalBytes: number
+  available: boolean
+}
+
+export interface LocalAppListResult {
+  apps: LocalApp[]
+}
+
+export interface LocalInstallResult {
+  app: LocalApp
+  message: string
+}
+
+export interface LocalAppRemovalResult {
+  id: string
+  name: string
+  freedBytes: number
+}
+
+export type LocalInstallProgress = {
+  state: 'running' | 'success' | 'error'
+  message: string
+  progress?: number
+}
+
 export interface DesktopApi {
+  getPathForFile: (file: File) => string
   listPackages: () => Promise<PackageListResult>
   previewUninstall: (packageIds: string[]) => Promise<UninstallPreview>
   executeUninstall: (request: UninstallRequest) => Promise<{ success: boolean; message: string }>
@@ -133,6 +187,13 @@ export interface DesktopApi {
   listConfigResidues: () => Promise<ResidueScanResult>
   purgeConfigResidues: (ids: string[]) => Promise<ResiduePurgeResult>
   getSystemInfo: () => Promise<SystemInfo>
+  previewLocalInstall: (archivePath: string) => Promise<LocalInstallPreview>
+  installLocalApp: (previewId: string) => Promise<LocalInstallResult>
+  listLocalApps: () => Promise<LocalAppListResult>
+  removeLocalApp: (id: string) => Promise<LocalAppRemovalResult>
+  onLocalInstallProgress: (
+    callback: (event: LocalInstallProgress) => void
+  ) => () => void
   onUninstallProgress: (
     callback: (event: UninstallProgress) => void
   ) => () => void

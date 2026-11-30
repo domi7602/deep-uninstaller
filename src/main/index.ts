@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, nativeTheme, shell } from 'electron'
 import { join } from 'node:path'
 import { registerIpcHandlers } from './ipc'
 import { isUninstallInProgress } from './uninstaller-service'
+import { isLocalInstallInProgress } from './local-installer-service'
 
 let mainWindow: BrowserWindow | null = null
 
@@ -37,13 +38,17 @@ function createWindow(): void {
   }
 
   mainWindow.on('close', (event) => {
-    if (!isUninstallInProgress()) return
+    const uninstalling = isUninstallInProgress()
+    const installingLocally = isLocalInstallInProgress()
+    if (!uninstalling && !installingLocally) return
     event.preventDefault()
     void dialog.showMessageBox(mainWindow!, {
       type: 'warning',
-      title: 'Deinstallation läuft',
+      title: installingLocally ? 'Lokale Installation läuft' : 'Deinstallation läuft',
       message: 'Bitte warte, bis der Vorgang abgeschlossen ist.',
-      detail: 'Die App bleibt offen, damit Paketmanager und Protokoll vollständig abschließen können.',
+      detail: installingLocally
+        ? 'Die App bleibt offen, damit alle Dateien und das Installationsmanifest vollständig geschrieben werden.'
+        : 'Die App bleibt offen, damit Paketmanager und Protokoll vollständig abschließen können.',
       buttons: ['Verstanden']
     })
   })
@@ -77,6 +82,6 @@ if (process.argv.includes('--version')) {
   })
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin' && !isUninstallInProgress()) app.quit()
+    if (process.platform !== 'darwin' && !isUninstallInProgress() && !isLocalInstallInProgress()) app.quit()
   })
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AppWindow,
   Boxes,
@@ -15,6 +15,8 @@ import {
   LoaderCircle,
   LockKeyhole,
   Package,
+  PackageOpen,
+  PackagePlus,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -31,6 +33,8 @@ import { formatBytes, formatTime } from './format'
 import UninstallDialog from './components/UninstallDialog'
 import RepositoryDialog from './components/RepositoryDialog'
 import ResidueDialog from './components/ResidueDialog'
+import LocalInstallDialog from './components/LocalInstallDialog'
+import LocalAppsDialog from './components/LocalAppsDialog'
 
 type SourceFilter = 'all' | PackageSource
 type KindFilter = 'all' | PackageKind
@@ -68,6 +72,14 @@ export default function App() {
   const [showRepositories, setShowRepositories] = useState(false)
   const [showResidues, setShowResidues] = useState(false)
   const [residueCount, setResidueCount] = useState(0)
+  const [localAppCount, setLocalAppCount] = useState(0)
+  const [showLocalInstall, setShowLocalInstall] = useState(false)
+  const [localArchivePath, setLocalArchivePath] = useState('')
+  const [archiveError, setArchiveError] = useState('')
+  const [showLocalApps, setShowLocalApps] = useState(false)
+  const [dragActive, setDragActive] = useState(false)
+  const dragDepth = useRef(0)
+  const archiveInputRef = useRef<HTMLInputElement>(null)
 
   const loadData = useCallback(async (showRefreshState = false) => {
     if (showRefreshState) setRefreshing(true)
@@ -76,16 +88,18 @@ export default function App() {
 
     try {
       if (!window.packageUninstaller) throw new Error('Die Desktop-Schnittstelle ist nicht verfügbar.')
-      const [packageData, info, residueData] = await Promise.all([
+      const [packageData, info, residueData, localApps] = await Promise.all([
         window.packageUninstaller.listPackages(),
         window.packageUninstaller.getSystemInfo(),
-        window.packageUninstaller.listConfigResidues().catch(() => null)
+        window.packageUninstaller.listConfigResidues().catch(() => null),
+        window.packageUninstaller.listLocalApps().catch(() => null)
       ])
       setData(packageData)
       setSelectedPackageIds(new Set())
       setSelectionError('')
       setSystemInfo(info)
       if (residueData) setResidueCount(residueData.residues.length)
+      if (localApps) setLocalAppCount(localApps.apps.length)
     } catch (loadError) {
       setError((loadError as Error).message)
     } finally {
@@ -208,8 +222,79 @@ export default function App() {
     void loadData(true)
   }
 
+  const openArchive = (archivePath: string) => {
+    if (!/\.(tar\.gz|tgz)$/i.test(archivePath)) {
+      setArchiveError('Bitte wähle ein tar.gz- oder tgz-Archiv.')
+      return
+    }
+    setArchiveError('')
+    setLocalArchivePath(archivePath)
+    setShowLocalInstall(true)
+  }
+
+  const handleArchiveFiles = (files: File[]) => {
+    if (files.length !== 1) {
+      setArchiveError('Bitte ziehe genau ein tar.gz-Archiv in das Fenster.')
+      return
+    }
+    let archivePath = ''
+    try {
+      archivePath = window.packageUninstaller.getPathForFile(files[0])
+    } catch {
+      archivePath = ''
+    }
+    if (!archivePath) archivePath = (files[0] as File & { path?: string }).path ?? ''
+    if (!archivePath) {
+      setArchiveError('Der Dateipfad konnte nicht gelesen werden. Bitte nutze die Archivauswahl.')
+      return
+    }
+    openArchive(archivePath)
+  }
+
+  const hasDraggedFiles = (event: React.DragEvent<HTMLDivElement>): boolean =>
+    Array.from(event.dataTransfer.types).includes('Files')
+
   return (
-    <div className="app-shell">
+    <div
+      className="app-shell"
+      onDragEnter={(event) => {
+        if (!hasDraggedFiles(event)) return
+        event.preventDefault()
+        dragDepth.current += 1
+        setDragActive(true)
+      }}
+      onDragOver={(event) => {
+        if (!hasDraggedFiles(event)) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'copy'
+      }}
+      onDragLeave={(event) => {
+        if (!hasDraggedFiles(event)) return
+        event.preventDefault()
+        dragDepth.current = Math.max(0, dragDepth.current - 1)
+        if (dragDepth.current === 0) setDragActive(false)
+      }}
+      onDrop={(event) => {
+        if (!hasDraggedFiles(event)) return
+        event.preventDefault()
+        dragDepth.current = 0
+        setDragActive(false)
+        handleArchiveFiles(Array.from(event.dataTransfer.files))
+      }}
+    >
+      <input
+        ref={archiveInputRef}
+        id="local-archive-input"
+        type="file"
+        accept=".tar.gz,.tgz,application/gzip"
+        hidden
+        aria-label="tar.gz-Archiv auswählen"
+        onChange={(event) => {
+          const files = Array.from(event.target.files ?? [])
+          event.target.value = ''
+          handleArchiveFiles(files)
+        }}
+      />
       <header className="topbar">
         <div className="brand">
           <div className="brand-mark" aria-hidden="true">
@@ -244,6 +329,23 @@ export default function App() {
             <button
               className="button button-secondary"
               type="button"
+              onClick={() => archiveInputRef.current?.click()}
+            >
+              <PackagePlus size={17} />
+              Lokal installieren
+            </button>
+            <button
+              className="button button-secondary"
+              type="button"
+              onClick={() => setShowLocalApps(true)}
+            >
+              <PackageOpen size={17} />
+              Lokale Apps
+              {localAppCount > 0 && <span className="count-badge">{localAppCount}</span>}
+            </button>
+            <button
+              className="button button-secondary"
+              type="button"
               onClick={() => setShowResidues(true)}
             >
               <FileClock size={17} />
@@ -269,6 +371,14 @@ export default function App() {
             </button>
           </div>
         </section>
+
+        {archiveError && (
+          <div className="error-banner archive-error" role="alert">
+            <strong>Archiv konnte nicht übernommen werden</strong>
+            <span>{archiveError}</span>
+            <button type="button" className="button button-secondary" onClick={() => setArchiveError('')}>OK</button>
+          </div>
+        )}
 
         <section className="stats-grid" aria-label="Systemübersicht">
           <StatCard icon={<Package size={20} />} label="Installierte Pakete" value={stats.total.toLocaleString('de-DE')} tone="green" />
@@ -485,6 +595,35 @@ export default function App() {
           onClose={() => setShowResidues(false)}
           onRemoved={() => void loadData(true)}
         />
+      )}
+
+      {showLocalInstall && localArchivePath && (
+        <LocalInstallDialog
+          key={localArchivePath}
+          archivePath={localArchivePath}
+          onClose={() => setShowLocalInstall(false)}
+          onInstalled={() => {
+            setShowLocalInstall(false)
+            void loadData(true)
+          }}
+        />
+      )}
+
+      {showLocalApps && (
+        <LocalAppsDialog
+          onClose={() => setShowLocalApps(false)}
+          onChanged={() => void loadData(true)}
+        />
+      )}
+
+      {dragActive && (
+        <div className="drop-overlay" role="presentation">
+          <div className="drop-card">
+            <PackagePlus size={34} />
+            <strong>tar.gz hier ablegen</strong>
+            <span>Fertige portable Apps werden vor der Installation geprüft.</span>
+          </div>
+        </div>
       )}
     </div>
   )

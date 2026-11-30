@@ -1,6 +1,6 @@
 {
   "name": "deep-uninstaller",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Sicherer Deep-Uninstaller für Linux Mint",
   "author": {
     "name": "Dominik",
@@ -18,7 +18,8 @@
     "build:linux": "npm run build && electron-builder --linux AppImage deb",
     "check:repositories": "rm -rf out/repository-check && tsc scripts/repository-check.ts --ignoreConfig --outDir out/repository-check --module commonjs --target es2022 --esModuleInterop --skipLibCheck --types node && node out/repository-check/scripts/repository-check.js",
     "check:residues": "rm -rf out/residue-check && tsc scripts/residue-check.ts --ignoreConfig --outDir out/residue-check --module commonjs --target es2022 --esModuleInterop --skipLibCheck --types node && node out/residue-check/scripts/residue-check.js",
-    "check": "npm run check:repositories && npm run check:residues",
+    "check:local": "rm -rf out/local-installer-check && tsc scripts/local-installer-check.ts --ignoreConfig --outDir out/local-installer-check --module commonjs --target es2022 --esModuleInterop --skipLibCheck --types node && node out/local-installer-check/scripts/local-installer-check.js",
+    "check": "npm run check:repositories && npm run check:residues && npm run check:local",
     "check:ui": "node scripts/ui-check.mjs",
     "check:ui:build": "npm run build && node scripts/ui-check.mjs --build"
   },
