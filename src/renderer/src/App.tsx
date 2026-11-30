@@ -62,7 +62,9 @@ export default function App() {
   const [installFilter, setInstallFilter] = useState<InstallFilter>('all')
   const [standardOnly, setStandardOnly] = useState(false)
   const [page, setPage] = useState(1)
-  const [uninstallTarget, setUninstallTarget] = useState<InstalledPackage | null>(null)
+  const [selectedPackageIds, setSelectedPackageIds] = useState<Set<string>>(new Set())
+  const [selectionError, setSelectionError] = useState('')
+  const [uninstallPackages, setUninstallPackages] = useState<InstalledPackage[] | null>(null)
   const [showRepositories, setShowRepositories] = useState(false)
   const [showResidues, setShowResidues] = useState(false)
   const [residueCount, setResidueCount] = useState(0)
@@ -80,6 +82,8 @@ export default function App() {
         window.packageUninstaller.listConfigResidues().catch(() => null)
       ])
       setData(packageData)
+      setSelectedPackageIds(new Set())
+      setSelectionError('')
       setSystemInfo(info)
       if (residueData) setResidueCount(residueData.residues.length)
     } catch (loadError) {
@@ -117,6 +121,19 @@ export default function App() {
 
   const pageCount = Math.max(1, Math.ceil(filteredPackages.length / pageSize))
   const visiblePackages = filteredPackages.slice((page - 1) * pageSize, page * pageSize)
+  const visibleSelectablePackages = useMemo(
+    () => visiblePackages.filter((pkg) => !pkg.isProtected),
+    [visiblePackages]
+  )
+  const selectedPackages = useMemo(
+    () => data?.packages.filter((pkg) => selectedPackageIds.has(pkg.id)) ?? [],
+    [data, selectedPackageIds]
+  )
+  const selectedSize = selectedPackages.reduce((sum, pkg) => sum + pkg.sizeBytes, 0)
+  const allVisibleSelected =
+    visibleSelectablePackages.length > 0 &&
+    visibleSelectablePackages.every((pkg) => selectedPackageIds.has(pkg.id))
+  const someVisibleSelected = visibleSelectablePackages.some((pkg) => selectedPackageIds.has(pkg.id))
 
   const stats = useMemo(() => {
     const packages = data?.packages ?? []
@@ -138,8 +155,56 @@ export default function App() {
     }
   }, [data])
 
+  const togglePackageSelection = (pkg: InstalledPackage) => {
+    if (pkg.isProtected) return
+    const alreadySelected = selectedPackageIds.has(pkg.id)
+    if (!alreadySelected && selectedPackageIds.size >= 25) {
+      setSelectionError('Maximal 25 Pakete können gleichzeitig deinstalliert werden.')
+      return
+    }
+    setSelectionError('')
+    setSelectedPackageIds((current) => {
+      const next = new Set(current)
+      if (next.has(pkg.id)) next.delete(pkg.id)
+      else next.add(pkg.id)
+      return next
+    })
+  }
+
+  const toggleVisibleSelection = () => {
+    setSelectionError('')
+    if (allVisibleSelected) {
+      setSelectedPackageIds((current) => {
+        const next = new Set(current)
+        for (const pkg of visibleSelectablePackages) next.delete(pkg.id)
+        return next
+      })
+      return
+    }
+
+    const availableSlots = Math.max(0, 25 - selectedPackageIds.size)
+    const packagesToAdd = visibleSelectablePackages.filter((pkg) => !selectedPackageIds.has(pkg.id))
+    if (packagesToAdd.length > availableSlots) {
+      setSelectionError('Maximal 25 Pakete können gleichzeitig deinstalliert werden. Es wurden nur die ersten passenden Pakete ausgewählt.')
+    }
+    setSelectedPackageIds((current) => {
+      const next = new Set(current)
+      for (const pkg of packagesToAdd) {
+        if (next.size >= 25) break
+        next.add(pkg.id)
+      }
+      return next
+    })
+  }
+
+  const clearSelection = () => {
+    setSelectedPackageIds(new Set())
+    setSelectionError('')
+  }
+
   const handleUninstallComplete = () => {
-    setUninstallTarget(null)
+    setUninstallPackages(null)
+    clearSelection()
     void loadData(true)
   }
 
@@ -283,6 +348,27 @@ export default function App() {
             </label>
           </div>
 
+          {selectedPackages.length > 0 && (
+            <div className="selection-bar" role="status" aria-live="polite">
+              <div className="selection-summary">
+                <strong>{selectedPackages.length} {selectedPackages.length === 1 ? 'Paket ausgewählt' : 'Pakete ausgewählt'}</strong>
+                <span>{formatBytes(selectedSize)} · maximal 25 Pakete</span>
+              </div>
+              {selectionError && <span className="selection-error" role="alert">{selectionError}</span>}
+              <div className="selection-actions">
+                <button type="button" className="text-button" onClick={clearSelection}>Auswahl aufheben</button>
+                <button
+                  type="button"
+                  className="button button-danger"
+                  onClick={() => setUninstallPackages(selectedPackages)}
+                >
+                  <Trash2 size={16} />
+                  Auswahl tief deinstallieren
+                </button>
+              </div>
+            </div>
+          )}
+
           {error && (
             <div className="error-banner" role="alert">
               <strong>Paketliste konnte nicht geladen werden</strong>
@@ -295,6 +381,14 @@ export default function App() {
             <table>
               <thead>
                 <tr>
+                  <th className="selection-column">
+                    <SelectAllCheckbox
+                      checked={allVisibleSelected}
+                      indeterminate={someVisibleSelected && !allVisibleSelected}
+                      onChange={toggleVisibleSelection}
+                      disabled={visibleSelectablePackages.length === 0}
+                    />
+                  </th>
                   <th>Paket</th>
                   <th>Quelle</th>
                   <th>Art</th>
@@ -309,7 +403,9 @@ export default function App() {
                   <PackageRow
                     key={pkg.id}
                     pkg={pkg}
-                    onUninstall={() => setUninstallTarget(pkg)}
+                    selected={selectedPackageIds.has(pkg.id)}
+                    onToggle={() => togglePackageSelection(pkg)}
+                    onUninstall={() => setUninstallPackages([pkg])}
                   />
                 ))}
               </tbody>
@@ -368,11 +464,11 @@ export default function App() {
         </footer>
       </main>
 
-      {uninstallTarget && (
+      {uninstallPackages && (
         <UninstallDialog
-          key={uninstallTarget.id}
-          pkg={uninstallTarget}
-          onClose={() => setUninstallTarget(null)}
+          key={uninstallPackages.map((pkg) => pkg.id).join('|')}
+          packages={uninstallPackages}
+          onClose={() => setUninstallPackages(null)}
           onComplete={handleUninstallComplete}
         />
       )}
@@ -435,9 +531,55 @@ function FilterButton({
   )
 }
 
-function PackageRow({ pkg, onUninstall }: { pkg: InstalledPackage; onUninstall: () => void }) {
+function SelectAllCheckbox({
+  checked,
+  indeterminate,
+  onChange,
+  disabled = false
+}: {
+  checked: boolean
+  indeterminate: boolean
+  onChange: () => void
+  disabled?: boolean
+}) {
   return (
-    <tr>
+    <input
+      type="checkbox"
+      className="package-select"
+      checked={checked}
+      ref={(element) => {
+        if (element) element.indeterminate = indeterminate
+      }}
+      onChange={onChange}
+      disabled={disabled}
+      aria-label="Alle sichtbaren Pakete auswählen"
+    />
+  )
+}
+
+function PackageRow({
+  pkg,
+  selected,
+  onToggle,
+  onUninstall
+}: {
+  pkg: InstalledPackage
+  selected: boolean
+  onToggle: () => void
+  onUninstall: () => void
+}) {
+  return (
+    <tr className={selected ? 'selected-row' : ''}>
+      <td className="selection-cell">
+        <input
+          type="checkbox"
+          className="package-select"
+          checked={selected}
+          onChange={onToggle}
+          disabled={pkg.isProtected}
+          aria-label={`${pkg.displayName} auswählen`}
+        />
+      </td>
       <td>
         <div className="package-name-cell">
           <div className={`package-icon ${pkg.kind}`}>

@@ -39,11 +39,11 @@ const leftoverLabels = {
 }
 
 export default function UninstallDialog({
-  pkg,
+  packages,
   onClose,
   onComplete
 }: {
-  pkg: InstalledPackage
+  packages: InstalledPackage[]
   onClose: () => void
   onComplete: () => void
 }) {
@@ -56,11 +56,19 @@ export default function UninstallDialog({
   const [error, setError] = useState('')
   const [progress, setProgress] = useState<UninstallProgress | null>(null)
   const [showAllRemoved, setShowAllRemoved] = useState(false)
+  const packageIds = useMemo(() => packages.map((pkg) => pkg.id), [packages])
+  const packageKey = packageIds.join('|')
+  const isBatch = packages.length > 1
+  const totalSize = packages.reduce((sum, pkg) => sum + pkg.sizeBytes, 0)
+  const selectedBaseNames = useMemo(
+    () => new Set(packages.map((pkg) => pkg.name.split(':')[0])),
+    [packages]
+  )
 
   useEffect(() => {
     let active = true
     void window.packageUninstaller
-      .previewUninstall([pkg.id])
+      .previewUninstall(packageIds)
       .then((result) => {
         if (!active) return
         setPreview(result)
@@ -71,13 +79,12 @@ export default function UninstallDialog({
               .map((item) => item.id)
           )
         )
-        const baseName = pkg.name.split(':')[0]
         setSelectedRepositories(
           new Set(
             result.repositories
               .filter(
                 (repo) =>
-                  repo.removable && repo.usedBy.every((name) => name === baseName)
+                  repo.removable && repo.usedBy.every((name) => selectedBaseNames.has(name))
               )
               .map((repo) => repo.id)
           )
@@ -92,7 +99,7 @@ export default function UninstallDialog({
     return () => {
       active = false
     }
-  }, [pkg.id])
+  }, [packageKey])
 
   const selectedSize = useMemo(
     () => preview?.leftovers.filter((item) => selectedLeftovers.has(item.id)).reduce((sum, item) => sum + item.sizeBytes, 0) ?? 0,
@@ -134,7 +141,7 @@ export default function UninstallDialog({
     const unsubscribe = window.packageUninstaller.onUninstallProgress((event) => setProgress(event))
     try {
       const result = await window.packageUninstaller.executeUninstall({
-        packageIds: [pkg.id],
+        packageIds,
         leftoverIds: [...selectedLeftovers],
         repositoryIds: [...selectedRepositories],
         cleanCache
@@ -162,8 +169,12 @@ export default function UninstallDialog({
             </div>
             <div>
               <span className="eyebrow">{phase === 'running' ? 'DEEPER UNINSTALL LÄUFT' : 'DEEPER UNINSTALL'}</span>
-              <h2 id="uninstall-title">{pkg.displayName}</h2>
-              <p>{pkg.name} · {pkg.version}</p>
+              <h2 id="uninstall-title">{isBatch ? `${packages.length} Pakete` : packages[0].displayName}</h2>
+              <p>
+                {isBatch
+                  ? packages.map((pkg) => pkg.name).join(' · ')
+                  : `${packages[0].name} · ${packages[0].version}`}
+              </p>
             </div>
           </div>
           <button type="button" className="icon-button close-button" onClick={onClose} disabled={busy} aria-label="Dialog schließen">
@@ -194,7 +205,7 @@ export default function UninstallDialog({
           {phase === 'blocked' && (
             <div className="dialog-state danger-state">
               <ShieldAlert size={36} />
-              <strong>Dieses Paket ist geschützt</strong>
+              <strong>Deinstallation sicherheitsbedingt gesperrt</strong>
               <p>Die App entfernt keine systemkritischen Pakete. Dadurch bleibt dein Linux-Mint-System startfähig.</p>
               <ul className="warning-list compact">
                 {preview?.warnings.map((warning) => <li key={warning}>{warning}</li>)}
@@ -207,13 +218,26 @@ export default function UninstallDialog({
             <>
               <div className="target-summary">
                 <div>
-                  <span>Zu entfernendes Paket</span>
-                  <strong>{pkg.displayName}</strong>
-                  <small>{pkg.description}</small>
+                  <span>{isBatch ? 'Ausgewählte Pakete' : 'Zu entfernendes Paket'}</span>
+                  {isBatch ? (
+                    <div className="batch-target-list">
+                      {packages.map((pkg) => (
+                        <div key={pkg.id}>
+                          <strong>{pkg.displayName}</strong>
+                          <small>{pkg.name} · {pkg.version}</small>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <>
+                      <strong>{packages[0].displayName}</strong>
+                      <small>{packages[0].description}</small>
+                    </>
+                  )}
                 </div>
                 <div className="target-size">
-                  <span>Paketgröße</span>
-                  <strong>{formatBytes(pkg.sizeBytes)}</strong>
+                  <span>{isBatch ? 'Gesamtgröße' : 'Paketgröße'}</span>
+                  <strong>{formatBytes(totalSize)}</strong>
                 </div>
               </div>
 
@@ -233,7 +257,7 @@ export default function UninstallDialog({
                   <h3>Betroffene Pakete</h3>
                   <span>{preview.removedPackages.length}</span>
                 </div>
-                <p className="section-description">APT hat diese Deinstallation simuliert. Nicht mehr benötigte Abhängigkeiten sind enthalten.</p>
+                <p className="section-description">Die Vorschau enthält die ausgewählten Pakete sowie die von APT ermittelten Abhängigkeiten.</p>
                 <div className="removed-packages">
                   {visibleRemoved.map((name) => <code key={name}>{name}</code>)}
                   {preview.removedPackages.length > 8 && (
@@ -283,7 +307,7 @@ export default function UninstallDialog({
                     <span>{preview.repositories.length}</span>
                   </div>
                   <p className="section-description">
-                    Dieses Paket stammt aus einer Drittanbieter-Quelle. Du kannst die Quelle mit entfernen,
+                    Die Auswahl enthält Pakete aus Drittanbieter-Quellen. Du kannst eine Quelle mit entfernen,
                     wenn keine anderen installierten Pakete sie benötigen.
                   </p>
                   <div className="leftover-list">
@@ -291,7 +315,7 @@ export default function UninstallDialog({
                       <RepositoryRow
                         key={repo.id}
                         repo={repo}
-                        packageName={pkg.name.split(':')[0]}
+                        packageNames={selectedBaseNames}
                         checked={selectedRepositories.has(repo.id)}
                         onToggle={() => toggleRepository(repo.id)}
                       />
@@ -339,7 +363,11 @@ export default function UninstallDialog({
             <div className="dialog-state success-state">
               <CheckCircle2 size={48} />
               <strong>Tiefdeinstallation abgeschlossen</strong>
-              <p>{pkg.displayName} wurde entfernt. Systemkonfiguration und ausgewählte Daten wurden bereinigt.</p>
+              <p>
+                {isBatch
+                  ? `${packages.length} Pakete wurden entfernt. Systemkonfiguration und ausgewählte Daten wurden bereinigt.`
+                  : `${packages[0].displayName} wurde entfernt. Systemkonfiguration und ausgewählte Daten wurden bereinigt.`}
+              </p>
               <button type="button" className="button button-primary" onClick={onComplete}>
                 <RefreshIcon /> Paketliste aktualisieren
               </button>
@@ -406,19 +434,19 @@ function LeftoverRow({
 
 function RepositoryRow({
   repo,
-  packageName,
+  packageNames,
   checked,
   onToggle
 }: {
   repo: RepositoryCandidate
-  packageName: string
+  packageNames: Set<string>
   checked: boolean
   onToggle: () => void
 }) {
-  const others = repo.usedBy.filter((name) => name !== packageName)
+  const others = repo.usedBy.filter((name) => !packageNames.has(name))
   const sharedNote =
     others.length === 0
-      ? 'Wird nur von diesem Paket genutzt.'
+      ? 'Wird nur von der Auswahl genutzt.'
       : `Auch genutzt von: ${others.slice(0, 3).join(', ')}${others.length > 3 ? ` + ${others.length - 3} weitere` : ''}`
   const keyrings = repo.keyrings.map((path) => path.split('/').pop() ?? path)
 

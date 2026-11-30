@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 const fromBuild = process.argv.includes('--build')
 const appTitle = 'Deep Uninstaller'
 const targetPackage = 'google-chrome-stable'
+const appPackage = 'deep-uninstaller'
 const searchLabel = 'Pakete suchen'
 const cancelLabel = 'Abbrechen'
 const stateDir = mkdtempSync(join(tmpdir(), 'deep-uninstaller-ui-'))
@@ -27,10 +28,26 @@ function desktop(command, ...args) {
   return response.data
 }
 
-function packageStatus() {
-  return execFileSync('dpkg-query', ['-W', '-f=${Status}\n${Version}', targetPackage], {
+function packageStatus(packageName) {
+  return execFileSync('dpkg-query', ['-W', '-f=${Status}\n${Version}', packageName], {
     encoding: 'utf8', timeout: 5_000
   })
+}
+
+function findPackageRow(tree, packageName) {
+  const matchingRows = [...nodes(tree)].filter(node =>
+    node.role === 'row' && findNode(node, 'statictext', packageName))
+  assert.equal(matchingRows.length, 1, `Die Suche muss genau eine passende Zeile für ${packageName} anzeigen.`)
+  return matchingRows[0]
+}
+
+function affectedPackages(dialog) {
+  // Chromium can flatten the list container; the section headings remain accessible.
+  const dialogNodes = [...nodes(dialog)]
+  const listStart = dialogNodes.findIndex(node => node.role === 'heading' && node.name === 'Betroffene Pakete')
+  assert(listStart >= 0, 'Der Vorschau fehlt der Abschnitt für betroffene Pakete.')
+  const listEnd = dialogNodes.findIndex((node, index) => index > listStart && node.role === 'heading')
+  return dialogNodes.slice(listStart + 1, listEnd < 0 ? undefined : listEnd)
 }
 
 function* nodes(node) {
@@ -65,7 +82,7 @@ async function waitForApp(child) {
   throw new Error('Die Testinstanz hat kein Fenster mit lokaler Debug-Schnittstelle geöffnet.')
 }
 
-async function enterSearch(endpoint) {
+async function enterSearch(endpoint, text) {
   // Electron exposes the field through AT-SPI but does not offer semantic text entry.
   const response = await fetch(new URL('/json/list', endpoint), { signal: AbortSignal.timeout(5000) })
   const pages = (await response.json()).filter(page =>
@@ -92,13 +109,17 @@ async function enterSearch(endpoint) {
     const { result } = await send(1, 'Runtime.evaluate', {
       expression: `(() => {
         const search = document.querySelector('input[aria-label="${searchLabel}"]');
-        search?.focus();
-        return Boolean(search && document.activeElement === search);
+        if (!search) return false;
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(search, '');
+        search.dispatchEvent(new Event('input', { bubbles: true }));
+        search.focus();
+        return document.activeElement === search;
       })()`,
       returnByValue: true
     })
     assert.equal(result.value, true, 'Das Suchfeld wurde nicht fokussiert.')
-    await send(2, 'Input.insertText', { text: targetPackage })
+    await send(2, 'Input.insertText', { text })
   } finally {
     socket.close()
   }
@@ -106,8 +127,11 @@ async function enterSearch(endpoint) {
 
 let child
 try {
-  const before = packageStatus()
-  assert.match(before, /^\S+ ok installed\n/, `${targetPackage} muss installiert sein.`)
+  const trackedPackages = [targetPackage, appPackage]
+  const before = trackedPackages.map(packageStatus)
+  for (const [index, status] of before.entries()) {
+    assert.match(status, /^\S+ ok installed\n/, `${trackedPackages[index]} muss installiert sein.`)
+  }
   const executable = fromBuild ? (await import('electron')).default : 'deep-uninstaller'
   const launchArgs = [
     `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--force-renderer-accessibility'
@@ -117,41 +141,79 @@ try {
   await once(child, 'spawn')
   const { windowId, endpoint } = await waitForApp(child)
   snapshot(windowId, '--wait-for', `textfield:${searchLabel}`, '--wait-timeout', '6500')
-  await enterSearch(endpoint)
 
-  const results = snapshot(windowId, '--wait-for', `statictext:${targetPackage}`, '--wait-timeout', '6500')
-  const matchingRows = [...nodes(results)].filter(node =>
-    node.role === 'row' && findNode(node, 'statictext', targetPackage))
-  assert.equal(matchingRows.length, 1, 'Die Suche muss genau eine passende Chrome-Zeile anzeigen.')
-  const previewButton = findNode(matchingRows[0], 'button', 'Deinstallieren')
+  await enterSearch(endpoint, appPackage)
+  let results = snapshot(windowId, '--wait-for', `statictext:${appPackage}`, '--wait-timeout', '6500')
+  let row = findPackageRow(results, appPackage)
+  let checkbox = [...nodes(row)].find(node => node.role === 'checkbox')
+  assert(checkbox?.ref_id, 'Die Deep-Uninstaller-Zeile hat kein Auswahlkästchen.')
+  desktop('click', checkbox.ref_id)
+  let tree = snapshot(windowId, '--wait-for', 'button:Auswahl tief deinstallieren', '--wait-timeout', '6500')
+
+  await enterSearch(endpoint, targetPackage)
+  results = snapshot(windowId, '--wait-for', `statictext:${targetPackage}`, '--wait-timeout', '6500')
+  row = findPackageRow(results, targetPackage)
+  checkbox = [...nodes(row)].find(node => node.role === 'checkbox')
+  assert(checkbox?.ref_id, 'Die Chrome-Zeile hat kein Auswahlkästchen.')
+  desktop('click', checkbox.ref_id)
+  tree = snapshot(windowId)
+  const batchButton = findNode(tree, 'button', 'Auswahl tief deinstallieren')
+  assert(batchButton?.ref_id, 'Die Mehrfachauswahl hat keine Sammelaktion.')
+  desktop('click', batchButton.ref_id)
+
+  let preview = snapshot(windowId, '--wait-for', 'heading:Betroffene Pakete', '--wait-timeout', '20000')
+  let dialog = [...nodes(preview)].find(node => node.role === 'dialog')
+  assert(dialog, 'Die Mehrfach-Vorschau wurde nicht geöffnet.')
+  assert(findNode(dialog, 'heading', '2 Pakete'), 'Der Dialog zeigt nicht die Größe der Auswahl.')
+  const batchPackageList = affectedPackages(dialog)
+  for (const packageName of trackedPackages) {
+    assert(batchPackageList.some(node => node.role === 'statictext' && node.name === packageName),
+      `${packageName} fehlt in der gemeinsamen Vorschau.`)
+  }
+  let confirm = findNode(dialog, 'button', 'Jetzt tief deinstallieren')
+  assert(confirm?.states?.includes('disabled'), 'Die Mehrfach-Deinstallation muss ohne Bestätigung gesperrt sein.')
+  let cancel = findNode(dialog, 'button', cancelLabel)
+  assert(cancel?.ref_id, 'Die Mehrfach-Vorschau fehlt die Schaltfläche zum Abbrechen.')
+  desktop('click', cancel.ref_id)
+
+  let gone = desktop('snapshot', '--window-id', windowId,
+    '--wait-for-gone', `button:${cancelLabel}`, '--wait-timeout', '6500').gone
+  assert(gone, 'Der Abbrechen-Knopf der Mehrfach-Vorschau blieb sichtbar.')
+  tree = snapshot(windowId, '--wait-for', 'button:Auswahl aufheben', '--wait-timeout', '6500')
+  const clearButton = findNode(tree, 'button', 'Auswahl aufheben')
+  assert(clearButton?.ref_id, 'Die Mehrfachauswahl kann nicht zurückgesetzt werden.')
+  desktop('click', clearButton.ref_id)
+  gone = desktop('snapshot', '--window-id', windowId,
+    '--wait-for-gone', 'button:Auswahl tief deinstallieren', '--wait-timeout', '6500').gone
+  assert(gone, 'Die Sammelaktion blieb nach dem Aufheben der Auswahl sichtbar.')
+
+  results = snapshot(windowId, '--wait-for', `statictext:${targetPackage}`, '--wait-timeout', '6500')
+  row = findPackageRow(results, targetPackage)
+  const previewButton = findNode(row, 'button', 'Deinstallieren')
   assert(previewButton?.ref_id, 'Die Chrome-Zeile hat keinen Vorschauknopf.')
   desktop('click', previewButton.ref_id)
 
-  const preview = snapshot(windowId, '--wait-for', 'heading:Betroffene Pakete', '--wait-timeout', '13000')
-  const dialog = [...nodes(preview)].find(node => node.role === 'dialog')
-  assert(dialog, 'Die Deinstallationsvorschau wurde nicht geöffnet.')
-  // Chromium can flatten the list container; the section headings remain accessible.
-  const dialogNodes = [...nodes(dialog)]
-  const listStart = dialogNodes.findIndex(node => node.role === 'heading' && node.name === 'Betroffene Pakete')
-  assert(listStart >= 0, 'Der Vorschau fehlt der Abschnitt für betroffene Pakete.')
-  const listEnd = dialogNodes.findIndex((node, index) => index > listStart && node.role === 'heading')
-  const packageList = dialogNodes.slice(listStart + 1, listEnd < 0 ? undefined : listEnd)
+  preview = snapshot(windowId, '--wait-for', 'heading:Betroffene Pakete', '--wait-timeout', '13000')
+  dialog = [...nodes(preview)].find(node => node.role === 'dialog')
+  assert(dialog, 'Die Einzel-Vorschau wurde nicht geöffnet.')
+  const packageList = affectedPackages(dialog)
   assert(packageList.some(node => node.role === 'statictext' && node.name === targetPackage),
     'Chrome fehlt in der Liste der betroffenen Pakete.')
-  const confirm = findNode(dialog, 'button', 'Jetzt tief deinstallieren')
+  confirm = findNode(dialog, 'button', 'Jetzt tief deinstallieren')
   assert(confirm?.states?.includes('disabled'), 'Die Deinstallation muss ohne Bestätigung gesperrt sein.')
-  const cancel = findNode(dialog, 'button', cancelLabel)
-  assert(cancel?.ref_id, 'Der Vorschau fehlt die Schaltfläche zum Abbrechen.')
+  cancel = findNode(dialog, 'button', cancelLabel)
+  assert(cancel?.ref_id, 'Die Vorschau fehlt die Schaltfläche zum Abbrechen.')
   desktop('click', cancel.ref_id)
 
-  const { gone } = desktop('snapshot', '--window-id', windowId,
-    '--wait-for-gone', `button:${cancelLabel}`, '--wait-timeout', '6500')
+  gone = desktop('snapshot', '--window-id', windowId,
+    '--wait-for-gone', `button:${cancelLabel}`, '--wait-timeout', '6500').gone
   assert(gone, 'Der Abbrechen-Knopf blieb sichtbar.')
   const after = snapshot(windowId)
   assert(![...nodes(after)].some(node => node.role === 'dialog'), 'Der Dialog blieb nach Abbrechen geöffnet.')
   assert(findNode(after, 'statictext', targetPackage), 'Die App kehrte nicht zur Chrome-Suche zurück.')
-  assert.equal(packageStatus(), before, 'Der Paketstatus oder die Version von Chrome hat sich geändert.')
-  console.log(`OK (${fromBuild ? 'Projekt-Build' : 'installierte App'}) – Chrome gefunden, APT-Vorschau geprüft und abgebrochen. Paketstatus unverändert.`)
+  assert.deepEqual(trackedPackages.map(packageStatus), before,
+    'Der Paketstatus oder die Version von Chrome oder Deep Uninstaller hat sich geändert.')
+  console.log(`OK (${fromBuild ? 'Projekt-Build' : 'installierte App'}) – Zweierauswahl und Einzel-Vorschau geprüft und abgebrochen. Paketstatus unverändert.`)
 } finally {
   try {
     if (child?.pid && child.exitCode === null && child.signalCode === null) {
