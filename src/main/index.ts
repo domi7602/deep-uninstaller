@@ -1,19 +1,41 @@
-import { app, BrowserWindow, dialog, nativeTheme, shell } from 'electron'
+import { app, BrowserWindow, dialog, nativeTheme, protocol, shell } from 'electron'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isAutoremoveInProgress } from './autoremove-service'
+import { resolveRegisteredIconPath } from './desktop-metadata-service'
 import { registerIpcHandlers } from './ipc'
+import { cleanupLocalStagingSync, isLocalInstallInProgress } from './local-installer-service'
 import { isUninstallInProgress } from './uninstaller-service'
-import { isLocalInstallInProgress } from './local-installer-service'
 
 let mainWindow: BrowserWindow | null = null
 
+function isSafeExternalHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
+    if (!parsed.hostname || parsed.username || parsed.password) return false
+    const host = parsed.hostname.toLowerCase()
+    if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]') {
+      return false
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+function anyOperationInProgress(): boolean {
+  return isUninstallInProgress() || isLocalInstallInProgress() || isAutoremoveInProgress()
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 820,
+    width: 1320,
+    height: 840,
     minWidth: 1040,
     minHeight: 680,
     title: 'Deep Uninstaller',
-    backgroundColor: '#101311',
+    backgroundColor: '#0b0e0c',
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -25,7 +47,7 @@ function createWindow(): void {
   })
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://')) void shell.openExternal(url)
+    if (isSafeExternalHttpUrl(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
 
@@ -40,11 +62,16 @@ function createWindow(): void {
   mainWindow.on('close', (event) => {
     const uninstalling = isUninstallInProgress()
     const installingLocally = isLocalInstallInProgress()
-    if (!uninstalling && !installingLocally) return
+    const removingAutoremove = isAutoremoveInProgress()
+    if (!uninstalling && !installingLocally && !removingAutoremove) return
     event.preventDefault()
     void dialog.showMessageBox(mainWindow!, {
       type: 'warning',
-      title: installingLocally ? 'Lokale Installation läuft' : 'Deinstallation läuft',
+      title: installingLocally
+        ? 'Lokale Installation läuft'
+        : removingAutoremove
+          ? 'Abhängigkeitsbereinigung läuft'
+          : 'Deinstallation läuft',
       message: 'Bitte warte, bis der Vorgang abgeschlossen ist.',
       detail: installingLocally
         ? 'Die App bleibt offen, damit alle Dateien und das Installationsmanifest vollständig geschrieben werden.'
@@ -64,6 +91,18 @@ if (process.argv.includes('--version')) {
 } else if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
+  protocol.registerSchemesAsPrivileged([
+    {
+      scheme: 'app-icon',
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        corsEnabled: true
+      }
+    }
+  ])
+
   app.on('second-instance', () => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore()
@@ -72,7 +111,25 @@ if (process.argv.includes('--version')) {
   })
 
   app.whenReady().then(() => {
-    nativeTheme.themeSource = 'dark'
+    nativeTheme.themeSource = 'system'
+    protocol.handle('app-icon', async (request) => {
+      try {
+        const url = new URL(request.url)
+        const token = url.pathname.replace(/^\/+/, '')
+        const filePath = resolveRegisteredIconPath(token)
+        if (!filePath) return new Response(null, { status: 404 })
+        const bytes = await readFile(filePath)
+        const contentType = filePath.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : 'image/png'
+        return new Response(bytes, {
+          headers: {
+            'content-type': contentType,
+            'cache-control': 'public, max-age=3600'
+          }
+        })
+      } catch {
+        return new Response(null, { status: 404 })
+      }
+    })
     registerIpcHandlers()
     createWindow()
 
@@ -81,7 +138,11 @@ if (process.argv.includes('--version')) {
     })
   })
 
+  app.on('will-quit', () => {
+    cleanupLocalStagingSync()
+  })
+
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin' && !isUninstallInProgress() && !isLocalInstallInProgress()) app.quit()
+    if (process.platform !== 'darwin' && !anyOperationInProgress()) app.quit()
   })
 }

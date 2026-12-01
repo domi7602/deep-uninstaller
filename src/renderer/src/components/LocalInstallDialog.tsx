@@ -16,6 +16,7 @@ import type {
   LocalInstallResult
 } from '@shared/types'
 import { formatBytes } from '../format'
+import Modal from './Modal'
 
 type Phase = 'loading' | 'ready' | 'blocked' | 'running' | 'success' | 'error'
 
@@ -77,8 +78,7 @@ export default function LocalInstallDialog({
   const busy = phase === 'running'
 
   return (
-    <div className="modal-backdrop" role="presentation">
-      <section className="modal repo-modal" role="dialog" aria-modal="true" aria-labelledby="local-install-title">
+    <Modal labelledBy="local-install-title" className="repo-modal" busy={busy} onClose={onClose}>
         <header className="modal-header">
           <div className="modal-title-wrap">
             <div className={`modal-icon ${phase === 'success' ? 'success' : phase === 'error' || phase === 'blocked' ? 'danger' : 'repo'}`}>
@@ -86,8 +86,8 @@ export default function LocalInstallDialog({
             </div>
             <div>
               <span className="eyebrow">LOKALE INSTALLATION</span>
-              <h2 id="local-install-title">Portable tar.gz-App</h2>
-              <p>Fertige Programme sicher im Home-Verzeichnis installieren.</p>
+              <h2 id="local-install-title">Portable Archiv-App</h2>
+              <p>Fertige Programme (.tar.gz, .tar.xz, .tar.zst) sicher im Home-Verzeichnis installieren.</p>
             </div>
           </div>
           <button type="button" className="icon-button close-button" onClick={onClose} disabled={busy} aria-label="Dialog schließen">
@@ -248,7 +248,6 @@ export default function LocalInstallDialog({
             )}
           </div>
         </footer>
-      </section>
-    </div>
+    </Modal>
   )
 }

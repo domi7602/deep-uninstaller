@@ -1,0 +1,27 @@
+[package]
+name = "deep-uninstaller-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description.workspace = true
+
+[dependencies]
+chrono.workspace = true
+dirs.workspace = true
+futures.workspace = true
+hex.workspace = true
+hmac.workspace = true
+libc.workspace = true
+rand.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+shell-words.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+unicode-normalization.workspace = true
+url.workspace = true
+walkdir.workspace = true

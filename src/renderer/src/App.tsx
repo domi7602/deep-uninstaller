@@ -1,25 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AppWindow,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Boxes,
   Check,
   ChevronLeft,
   ChevronRight,
   Cpu,
+  ExternalLink,
   FileClock,
   Globe,
-  HardDrive,
   Layers3,
   Leaf,
   LibraryBig,
-  LoaderCircle,
   LockKeyhole,
+  Monitor,
+  Moon,
   Package,
   PackageOpen,
   PackagePlus,
   RefreshCw,
   Search,
   ShieldCheck,
+  Sparkles,
+  Sun,
   Trash2
 } from 'lucide-react'
 import type {
@@ -30,15 +36,26 @@ import type {
   SystemInfo
 } from '@shared/types'
 import { formatBytes, formatTime } from './format'
-import UninstallDialog from './components/UninstallDialog'
+import AutoremoveDialog from './components/AutoremoveDialog'
+import CleanupView from './components/CleanupView'
+import LocalAppsDialog from './components/LocalAppsDialog'
+import LocalInstallDialog from './components/LocalInstallDialog'
+import PackageIcon from './components/PackageIcon'
+import PackageInspector from './components/PackageInspector'
 import RepositoryDialog from './components/RepositoryDialog'
 import ResidueDialog from './components/ResidueDialog'
-import LocalInstallDialog from './components/LocalInstallDialog'
-import LocalAppsDialog from './components/LocalAppsDialog'
+import UninstallDialog from './components/UninstallDialog'
 
 type SourceFilter = 'all' | PackageSource
 type KindFilter = 'all' | PackageKind
 type InstallFilter = 'all' | 'manual' | 'auto'
+type SortKey = 'name' | 'source' | 'kind' | 'size'
+type SortDir = 'asc' | 'desc'
+type NavView = 'all' | 'apps' | 'cleanup'
+type ThemeMode = 'dark' | 'light' | 'system'
+
+const THEME_STORAGE_KEY = 'deep-uninstaller-theme'
+const ARCHIVE_EXTENSION_PATTERN = /\.(tar\.gz|tgz|tar\.xz|txz|tar\.zst|tzst)$/i
 
 const sourceLabels: Record<PackageSource, string> = {
   apt: 'APT',
@@ -54,32 +71,78 @@ const kindLabels: Record<PackageKind, string> = {
 
 const pageSize = 50
 
+function readInitialTheme(): ThemeMode {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY)
+    if (saved === 'dark' || saved === 'light' || saved === 'system') return saved
+  } catch {
+    // Fallback auf Standard-Dark-Theme.
+  }
+  return 'dark'
+}
+
 export default function App() {
   const [data, setData] = useState<PackageListResult | null>(null)
   const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
+  const [activeNav, setActiveNav] = useState<NavView>('all')
   const [query, setQuery] = useState('')
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all')
   const [kindFilter, setKindFilter] = useState<KindFilter>('all')
   const [installFilter, setInstallFilter] = useState<InstallFilter>('all')
   const [standardOnly, setStandardOnly] = useState(false)
+  const [sortBy, setSortBy] = useState<SortKey>('name')
+  const [sortDir, setSortDir] = useState<SortDir>('asc')
   const [page, setPage] = useState(1)
   const [selectedPackageIds, setSelectedPackageIds] = useState<Set<string>>(new Set())
   const [selectionError, setSelectionError] = useState('')
+  const [inspectedPackageId, setInspectedPackageId] = useState<string | null>(null)
   const [uninstallPackages, setUninstallPackages] = useState<InstalledPackage[] | null>(null)
   const [showRepositories, setShowRepositories] = useState(false)
   const [showResidues, setShowResidues] = useState(false)
+  const [showAutoremove, setShowAutoremove] = useState(false)
   const [residueCount, setResidueCount] = useState(0)
+  const [autoremoveCount, setAutoremoveCount] = useState(0)
   const [localAppCount, setLocalAppCount] = useState(0)
   const [showLocalInstall, setShowLocalInstall] = useState(false)
   const [localArchivePath, setLocalArchivePath] = useState('')
   const [archiveError, setArchiveError] = useState('')
   const [showLocalApps, setShowLocalApps] = useState(false)
   const [dragActive, setDragActive] = useState(false)
+  const [themeMode, setThemeMode] = useState<ThemeMode>(readInitialTheme)
+  const [cleanupReloadKey, setCleanupReloadKey] = useState(0)
   const dragDepth = useRef(0)
   const archiveInputRef = useRef<HTMLInputElement>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+
+  const hasOpenModal = Boolean(
+    uninstallPackages ||
+      showRepositories ||
+      showResidues ||
+      showAutoremove ||
+      showLocalInstall ||
+      showLocalApps
+  )
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, themeMode)
+    } catch {
+      // Ignorieren, falls Storage eingeschränkt ist.
+    }
+
+    const media = window.matchMedia('(prefers-color-scheme: light)')
+    const applyTheme = (): void => {
+      const resolved = themeMode === 'system' ? (media.matches ? 'light' : 'dark') : themeMode
+      document.documentElement.dataset.theme = resolved
+    }
+    applyTheme()
+    if (themeMode !== 'system') return
+    media.addEventListener('change', applyTheme)
+    return () => media.removeEventListener('change', applyTheme)
+  }, [themeMode])
 
   const loadData = useCallback(async (showRefreshState = false) => {
     if (showRefreshState) setRefreshing(true)
@@ -88,10 +151,11 @@ export default function App() {
 
     try {
       if (!window.packageUninstaller) throw new Error('Die Desktop-Schnittstelle ist nicht verfügbar.')
-      const [packageData, info, residueData, localApps] = await Promise.all([
-        window.packageUninstaller.listPackages(),
+      const [packageData, info, residueData, autoremoveData, localApps] = await Promise.all([
+        window.packageUninstaller.listPackages(showRefreshState),
         window.packageUninstaller.getSystemInfo(),
         window.packageUninstaller.listConfigResidues().catch(() => null),
+        window.packageUninstaller.listAutoremove(showRefreshState).catch(() => null),
         window.packageUninstaller.listLocalApps().catch(() => null)
       ])
       setData(packageData)
@@ -99,7 +163,9 @@ export default function App() {
       setSelectionError('')
       setSystemInfo(info)
       if (residueData) setResidueCount(residueData.residues.length)
+      if (autoremoveData) setAutoremoveCount(autoremoveData.packages.length)
       if (localApps) setLocalAppCount(localApps.apps.length)
+      if (showRefreshState) setCleanupReloadKey((key) => key + 1)
     } catch (loadError) {
       setError((loadError as Error).message)
     } finally {
@@ -114,7 +180,64 @@ export default function App() {
 
   useEffect(() => {
     setPage(1)
-  }, [query, sourceFilter, kindFilter, installFilter, standardOnly])
+  }, [query, sourceFilter, kindFilter, installFilter, standardOnly, sortBy, sortDir])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (hasOpenModal) return
+      if (event.key === 'Escape' && inspectedPackageId) {
+        event.preventDefault()
+        setInspectedPackageId(null)
+        return
+      }
+      if (activeNav === 'cleanup') return
+
+      const isCtrlF = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f'
+      if (isCtrlF) {
+        event.preventDefault()
+        searchInputRef.current?.focus()
+        searchInputRef.current?.select()
+        return
+      }
+      if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        const target = event.target as HTMLElement | null
+        if (
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+        ) {
+          return
+        }
+        event.preventDefault()
+        searchInputRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [hasOpenModal, inspectedPackageId, activeNav])
+
+  const selectKindFilter = (nextKind: KindFilter): void => {
+    setKindFilter(nextKind)
+    setActiveNav(nextKind === 'application' ? 'apps' : 'all')
+  }
+
+  const selectNavView = (view: NavView): void => {
+    setActiveNav(view)
+    if (view === 'all') setKindFilter('all')
+    else if (view === 'apps') setKindFilter('application')
+    else setInspectedPackageId(null)
+  }
+
+  const toggleSort = (key: SortKey): void => {
+    if (sortBy === key) {
+      setSortDir((current) => (current === 'asc' ? 'desc' : 'asc'))
+    } else {
+      setSortBy(key)
+      setSortDir(key === 'size' ? 'desc' : 'asc')
+    }
+  }
 
   const filteredPackages = useMemo(() => {
     if (!data) return []
@@ -133,8 +256,33 @@ export default function App() {
     })
   }, [data, query, sourceFilter, kindFilter, installFilter, standardOnly])
 
-  const pageCount = Math.max(1, Math.ceil(filteredPackages.length / pageSize))
-  const visiblePackages = filteredPackages.slice((page - 1) * pageSize, page * pageSize)
+  const sortedPackages = useMemo(() => {
+    const list = [...filteredPackages]
+    const direction = sortDir === 'asc' ? 1 : -1
+    list.sort((a, b) => {
+      let cmp = 0
+      if (sortBy === 'size') {
+        cmp = a.sizeBytes - b.sizeBytes
+      } else if (sortBy === 'source') {
+        cmp = sourceLabels[a.source].localeCompare(sourceLabels[b.source], 'de')
+      } else if (sortBy === 'kind') {
+        cmp = kindLabels[a.kind].localeCompare(kindLabels[b.kind], 'de')
+      } else {
+        cmp = a.displayName.localeCompare(b.displayName, 'de')
+      }
+      if (cmp !== 0) return cmp * direction
+      return a.displayName.localeCompare(b.displayName, 'de')
+    })
+    return list
+  }, [filteredPackages, sortBy, sortDir])
+
+  const maxSizeBytes = useMemo(
+    () => Math.max(1, ...(data?.packages.map((pkg) => pkg.sizeBytes) ?? [1])),
+    [data]
+  )
+
+  const pageCount = Math.max(1, Math.ceil(sortedPackages.length / pageSize))
+  const visiblePackages = sortedPackages.slice((page - 1) * pageSize, page * pageSize)
   const visibleSelectablePackages = useMemo(
     () => visiblePackages.filter((pkg) => !pkg.isProtected),
     [visiblePackages]
@@ -142,6 +290,10 @@ export default function App() {
   const selectedPackages = useMemo(
     () => data?.packages.filter((pkg) => selectedPackageIds.has(pkg.id)) ?? [],
     [data, selectedPackageIds]
+  )
+  const inspectedPackage = useMemo(
+    () => data?.packages.find((pkg) => pkg.id === inspectedPackageId) ?? null,
+    [data, inspectedPackageId]
   )
   const selectedSize = selectedPackages.reduce((sum, pkg) => sum + pkg.sizeBytes, 0)
   const allVisibleSelected =
@@ -168,6 +320,8 @@ export default function App() {
       snap: packages.filter((pkg) => pkg.source === 'snap').length
     }
   }, [data])
+
+  const cleanupBadgeCount = autoremoveCount + residueCount
 
   const togglePackageSelection = (pkg: InstalledPackage) => {
     if (pkg.isProtected) return
@@ -199,7 +353,9 @@ export default function App() {
     const availableSlots = Math.max(0, 25 - selectedPackageIds.size)
     const packagesToAdd = visibleSelectablePackages.filter((pkg) => !selectedPackageIds.has(pkg.id))
     if (packagesToAdd.length > availableSlots) {
-      setSelectionError('Maximal 25 Pakete können gleichzeitig deinstalliert werden. Es wurden nur die ersten passenden Pakete ausgewählt.')
+      setSelectionError(
+        'Maximal 25 Pakete können gleichzeitig deinstalliert werden. Es wurden nur die ersten passenden Pakete ausgewählt.'
+      )
     }
     setSelectedPackageIds((current) => {
       const next = new Set(current)
@@ -218,13 +374,14 @@ export default function App() {
 
   const handleUninstallComplete = () => {
     setUninstallPackages(null)
+    setInspectedPackageId(null)
     clearSelection()
     void loadData(true)
   }
 
   const openArchive = (archivePath: string) => {
-    if (!/\.(tar\.gz|tgz)$/i.test(archivePath)) {
-      setArchiveError('Bitte wähle ein tar.gz- oder tgz-Archiv.')
+    if (!ARCHIVE_EXTENSION_PATTERN.test(archivePath)) {
+      setArchiveError('Bitte wähle ein tar.gz-, tar.xz- oder tar.zst-Archiv.')
       return
     }
     setArchiveError('')
@@ -234,7 +391,7 @@ export default function App() {
 
   const handleArchiveFiles = (files: File[]) => {
     if (files.length !== 1) {
-      setArchiveError('Bitte ziehe genau ein tar.gz-Archiv in das Fenster.')
+      setArchiveError('Bitte ziehe genau ein Archiv in das Fenster.')
       return
     }
     let archivePath = ''
@@ -286,293 +443,453 @@ export default function App() {
         ref={archiveInputRef}
         id="local-archive-input"
         type="file"
-        accept=".tar.gz,.tgz,application/gzip"
+        accept=".tar.gz,.tgz,.tar.xz,.txz,.tar.zst,.tzst,application/gzip,application/x-xz,application/zstd"
         hidden
-        aria-label="tar.gz-Archiv auswählen"
+        aria-label="Archiv auswählen"
         onChange={(event) => {
           const files = Array.from(event.target.files ?? [])
           event.target.value = ''
           handleArchiveFiles(files)
         }}
       />
-      <header className="topbar">
+
+      <aside className="sidebar" aria-label="Navigation und Werkzeuge">
         <div className="brand">
           <div className="brand-mark" aria-hidden="true">
-            <ShieldCheck size={27} strokeWidth={1.8} />
+            <ShieldCheck size={24} strokeWidth={1.9} />
           </div>
           <div>
             <h1>Deep Uninstaller</h1>
-            <p>Pakete entfernen. System sauber halten.</p>
+            <p>System sauber halten</p>
           </div>
         </div>
 
-        <div className="system-chip">
-          <span className="status-dot" />
-          <div>
-            <strong>{systemInfo?.osName ?? 'Linux Mint'}</strong>
-            <span>{systemInfo?.desktop ?? 'Desktop wird erkannt …'}</span>
-          </div>
+        <nav className="sidebar-section" aria-label="Ansichten">
+          <span className="sidebar-heading">ANSICHTEN</span>
+          <button
+            type="button"
+            className={activeNav === 'all' ? 'nav-item active' : 'nav-item'}
+            onClick={() => selectNavView('all')}
+          >
+            <Boxes size={17} />
+            <span>Alle Pakete</span>
+            {stats.total > 0 && <span className="nav-count">{stats.total.toLocaleString('de-DE')}</span>}
+          </button>
+          <button
+            type="button"
+            className={activeNav === 'apps' ? 'nav-item active' : 'nav-item'}
+            onClick={() => selectNavView('apps')}
+          >
+            <AppWindow size={17} />
+            <span>Anwendungen</span>
+            {stats.applications > 0 && (
+              <span className="nav-count">{stats.applications.toLocaleString('de-DE')}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            className={activeNav === 'cleanup' ? 'nav-item active' : 'nav-item'}
+            onClick={() => selectNavView('cleanup')}
+          >
+            <Sparkles size={17} />
+            <span>System-Bereinigung</span>
+            {cleanupBadgeCount > 0 && <span className="count-badge">{cleanupBadgeCount}</span>}
+          </button>
+        </nav>
+
+        <div className="sidebar-section" aria-label="Werkzeuge">
+          <span className="sidebar-heading">WERKZEUGE</span>
+          <button
+            type="button"
+            className="nav-item"
+            onClick={() => archiveInputRef.current?.click()}
+          >
+            <PackagePlus size={17} />
+            <span>Lokal installieren</span>
+          </button>
+          <button
+            type="button"
+            className="nav-item"
+            onClick={() => setShowLocalApps(true)}
+          >
+            <PackageOpen size={17} />
+            <span>Lokale Apps</span>
+            {localAppCount > 0 && <span className="count-badge">{localAppCount}</span>}
+          </button>
+          <button
+            type="button"
+            className="nav-item"
+            onClick={() => setShowRepositories(true)}
+          >
+            <Globe size={17} />
+            <span>Paketquellen</span>
+          </button>
+          <button
+            type="button"
+            className="nav-item"
+            onClick={() => setShowResidues(true)}
+          >
+            <FileClock size={17} />
+            <span>Konfigurationsreste</span>
+            {residueCount > 0 && <span className="count-badge">{residueCount}</span>}
+          </button>
+          <button
+            type="button"
+            className="nav-item"
+            onClick={() => setShowAutoremove(true)}
+          >
+            <Layers3 size={17} />
+            <span>Abhängigkeiten</span>
+            {autoremoveCount > 0 && <span className="count-badge">{autoremoveCount}</span>}
+          </button>
         </div>
-      </header>
 
-      <main className="content">
-        <section className="hero">
-          <div>
-            <span className="eyebrow">SYSTEMWERKZEUG</span>
-            <h2>Alles installierte. Alles unter Kontrolle.</h2>
-            <p>
-              Durchsuche deine Pakete und entferne Anwendungen samt Konfiguration und
-              nicht mehr benötigten Abhängigkeiten.
-            </p>
-          </div>
-          <div className="hero-actions">
+        <div className="sidebar-footer">
+          <div className="theme-switcher" role="group" aria-label="Farbschema wählen">
             <button
-              className="button button-secondary"
               type="button"
-              onClick={() => archiveInputRef.current?.click()}
+              className={themeMode === 'dark' ? 'theme-btn active' : 'theme-btn'}
+              aria-pressed={themeMode === 'dark'}
+              aria-label="Dunkel"
+              onClick={() => setThemeMode('dark')}
             >
-              <PackagePlus size={17} />
-              Lokal installieren
+              <Moon size={13} />
+              <span>Dunkel</span>
             </button>
             <button
-              className="button button-secondary"
               type="button"
-              onClick={() => setShowLocalApps(true)}
+              className={themeMode === 'light' ? 'theme-btn active' : 'theme-btn'}
+              aria-pressed={themeMode === 'light'}
+              aria-label="Hell"
+              onClick={() => setThemeMode('light')}
             >
-              <PackageOpen size={17} />
-              Lokale Apps
-              {localAppCount > 0 && <span className="count-badge">{localAppCount}</span>}
+              <Sun size={13} />
+              <span>Hell</span>
             </button>
             <button
-              className="button button-secondary"
               type="button"
-              onClick={() => setShowResidues(true)}
+              className={themeMode === 'system' ? 'theme-btn active' : 'theme-btn'}
+              aria-pressed={themeMode === 'system'}
+              aria-label="System"
+              onClick={() => setThemeMode('system')}
             >
-              <FileClock size={17} />
-              Konfigurationsreste
-              {residueCount > 0 && <span className="count-badge">{residueCount}</span>}
-            </button>
-            <button
-              className="button button-secondary"
-              type="button"
-              onClick={() => setShowRepositories(true)}
-            >
-              <Globe size={17} />
-              Paketquellen
-            </button>
-            <button
-              className="button button-secondary refresh-button"
-              type="button"
-              onClick={() => void loadData(true)}
-              disabled={loading || refreshing}
-            >
-              <RefreshCw size={17} className={refreshing ? 'spin' : ''} />
-              {refreshing ? 'Aktualisiere …' : 'Neu laden'}
+              <Monitor size={13} />
+              <span>System</span>
             </button>
           </div>
-        </section>
 
-        {archiveError && (
-          <div className="error-banner archive-error" role="alert">
-            <strong>Archiv konnte nicht übernommen werden</strong>
-            <span>{archiveError}</span>
-            <button type="button" className="button button-secondary" onClick={() => setArchiveError('')}>OK</button>
-          </div>
-        )}
-
-        <section className="stats-grid" aria-label="Systemübersicht">
-          <StatCard icon={<Package size={20} />} label="Installierte Pakete" value={stats.total.toLocaleString('de-DE')} tone="green" />
-          <StatCard icon={<AppWindow size={20} />} label="Anwendungen" value={stats.applications.toLocaleString('de-DE')} tone="blue" />
-          <StatCard icon={<LockKeyhole size={20} />} label="Geschützte Pakete" value={stats.protected.toLocaleString('de-DE')} tone="amber" />
-          <StatCard icon={<HardDrive size={20} />} label="Installierter Umfang" value={formatBytes(stats.size)} tone="violet" />
-        </section>
-
-        <section className="package-panel">
-          <div className="panel-heading">
+          <div className="system-chip">
+            <span className="status-dot" />
             <div>
-              <h3>Installierte Pakete</h3>
-              <p>
-                {data ? `${formatTime(data.scannedAt)} Uhr gescannt` : 'System wird gescannt …'}
-                {filteredPackages.length !== stats.total && ` · ${filteredPackages.length.toLocaleString('de-DE')} Treffer`}
-              </p>
-            </div>
-            <div className="safe-label">
-              <ShieldCheck size={16} />
-              Schutz vor Systempaketen aktiv
+              <strong>{systemInfo?.osName ?? 'Linux Mint'}</strong>
+              <span>
+                {systemInfo?.desktop ?? 'Desktop'} · {formatBytes(stats.size)}
+              </span>
             </div>
           </div>
+        </div>
+      </aside>
 
-          <div className="toolbar">
-            <label className="search-field">
-              <Search size={18} />
-              <input
-                type="search"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Name, Beschreibung oder Version suchen …"
-                aria-label="Pakete suchen"
-              />
-              {query && (
-                <button type="button" className="icon-button" onClick={() => setQuery('')} aria-label="Suche leeren">
-                  ×
-                </button>
-              )}
-            </label>
-
-            <div className="filter-group" aria-label="Paketart filtern">
-              <FilterButton active={kindFilter === 'all'} onClick={() => setKindFilter('all')} icon={<Boxes size={15} />} label="Alle" />
-              <FilterButton active={kindFilter === 'application'} onClick={() => setKindFilter('application')} icon={<AppWindow size={15} />} label="Apps" />
-              <FilterButton active={kindFilter === 'library'} onClick={() => setKindFilter('library')} icon={<LibraryBig size={15} />} label="Bibliotheken" />
-              <FilterButton active={kindFilter === 'system'} onClick={() => setKindFilter('system')} icon={<Cpu size={15} />} label="System" />
-              <FilterButton active={standardOnly} onClick={() => setStandardOnly((value) => !value)} icon={<Leaf size={15} />} label="Mint-Standard" />
+      <div className={inspectedPackage && activeNav !== 'cleanup' ? 'main-column has-inspector' : 'main-column'}>
+        <main className={selectedPackages.length > 0 && activeNav !== 'cleanup' ? 'workspace has-dock' : 'workspace'}>
+          {archiveError && (
+            <div className="error-banner archive-error" role="alert">
+              <strong>Archiv konnte nicht übernommen werden</strong>
+              <span>{archiveError}</span>
+              <button type="button" className="button button-secondary" onClick={() => setArchiveError('')}>
+                OK
+              </button>
             </div>
-          </div>
+          )}
 
-          <div className="secondary-toolbar">
-            <div className="source-tabs" role="tablist" aria-label="Paketquelle">
-              {(['all', 'apt', 'flatpak', 'snap'] as const).map((source) => {
-                if (source !== 'all' && data && !data.availableSources[source]) return null
-                return (
+          {activeNav === 'cleanup' ? (
+            <CleanupView
+              key={cleanupReloadKey}
+              onOpenAutoremove={() => setShowAutoremove(true)}
+              onOpenResidues={() => setShowResidues(true)}
+              onOpenRepositories={() => setShowRepositories(true)}
+              onDataChanged={() => void loadData(true)}
+            />
+          ) : (
+            <section className="package-panel">
+              <div className="workspace-header">
+                <div>
+                  <h2>{activeNav === 'apps' ? 'Anwendungen' : 'Installierte Pakete'}</h2>
+                  <p>
+                    {data ? `${formatTime(data.scannedAt)} Uhr gescannt` : 'System wird gescannt …'}
+                    {data &&
+                      ` · ${sortedPackages.length.toLocaleString('de-DE')} ${
+                        sortedPackages.length === 1 ? 'Paket' : 'Pakete'
+                      }`}
+                    {stats.protected > 0 && ` · ${stats.protected} geschützt`}
+                  </p>
+                </div>
+
+                <div className="workspace-header-actions">
+                  <div className="safe-label">
+                    <ShieldCheck size={15} />
+                    <span>Schutz aktiv</span>
+                  </div>
                   <button
-                    key={source}
+                    className="button button-secondary refresh-button"
                     type="button"
-                    role="tab"
-                    aria-selected={sourceFilter === source}
-                    className={sourceFilter === source ? 'source-tab active' : 'source-tab'}
-                    onClick={() => setSourceFilter(source)}
+                    onClick={() => void loadData(true)}
+                    disabled={loading || refreshing}
                   >
-                    {source === 'all' ? 'Alle Quellen' : sourceLabels[source]}
-                    <span>{sourceCounts[source]}</span>
+                    <RefreshCw size={16} className={refreshing ? 'spin' : ''} />
+                    {refreshing ? 'Aktualisiere …' : 'Neu laden'}
                   </button>
-                )
-              })}
-            </div>
-
-            <label className="install-filter">
-              <Layers3 size={15} />
-              <select value={installFilter} onChange={(event) => setInstallFilter(event.target.value as InstallFilter)}>
-                <option value="all">Jeder Installationsstatus</option>
-                <option value="manual">Manuell installiert</option>
-                <option value="auto">Automatische Abhängigkeit</option>
-              </select>
-            </label>
-          </div>
-
-          {selectedPackages.length > 0 && (
-            <div className="selection-bar" role="status" aria-live="polite">
-              <div className="selection-summary">
-                <strong>{selectedPackages.length} {selectedPackages.length === 1 ? 'Paket ausgewählt' : 'Pakete ausgewählt'}</strong>
-                <span>{formatBytes(selectedSize)} · maximal 25 Pakete</span>
+                </div>
               </div>
-              {selectionError && <span className="selection-error" role="alert">{selectionError}</span>}
-              <div className="selection-actions">
-                <button type="button" className="text-button" onClick={clearSelection}>Auswahl aufheben</button>
-                <button
-                  type="button"
-                  className="button button-danger"
-                  onClick={() => setUninstallPackages(selectedPackages)}
-                >
-                  <Trash2 size={16} />
-                  Auswahl tief deinstallieren
-                </button>
-              </div>
-            </div>
-          )}
 
-          {error && (
-            <div className="error-banner" role="alert">
-              <strong>Paketliste konnte nicht geladen werden</strong>
-              <span>{error}</span>
-              <button type="button" className="button button-secondary" onClick={() => void loadData()}>Erneut versuchen</button>
-            </div>
-          )}
-
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th className="selection-column">
-                    <SelectAllCheckbox
-                      checked={allVisibleSelected}
-                      indeterminate={someVisibleSelected && !allVisibleSelected}
-                      onChange={toggleVisibleSelection}
-                      disabled={visibleSelectablePackages.length === 0}
-                    />
-                  </th>
-                  <th>Paket</th>
-                  <th>Quelle</th>
-                  <th>Art</th>
-                  <th>Version</th>
-                  <th>Größe</th>
-                  <th>Status</th>
-                  <th><span className="sr-only">Aktionen</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {visiblePackages.map((pkg) => (
-                  <PackageRow
-                    key={pkg.id}
-                    pkg={pkg}
-                    selected={selectedPackageIds.has(pkg.id)}
-                    onToggle={() => togglePackageSelection(pkg)}
-                    onUninstall={() => setUninstallPackages([pkg])}
+              <div className="toolbar">
+                <label className="search-field">
+                  <Search size={18} />
+                  <input
+                    ref={searchInputRef}
+                    type="search"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder="Name, Beschreibung oder Version suchen …"
+                    aria-label="Pakete suchen"
                   />
-                ))}
-              </tbody>
-            </table>
+                  {query ? (
+                    <button
+                      type="button"
+                      className="icon-button"
+                      onClick={() => setQuery('')}
+                      aria-label="Suche leeren"
+                    >
+                      ×
+                    </button>
+                  ) : (
+                    <kbd className="shortcut-hint" aria-hidden="true">
+                      /
+                    </kbd>
+                  )}
+                </label>
 
-            {loading && (
-              <div className="table-state">
-                <LoaderCircle className="spin" size={28} />
-                <strong>Installierte Pakete werden gelesen</strong>
-                <span>APT, Flatpak und Snap werden geprüft …</span>
+                <div className="filter-group" aria-label="Paketart filtern">
+                  <FilterButton
+                    active={kindFilter === 'all'}
+                    onClick={() => selectKindFilter('all')}
+                    icon={<Boxes size={15} />}
+                    label="Alle"
+                  />
+                  <FilterButton
+                    active={kindFilter === 'application'}
+                    onClick={() => selectKindFilter('application')}
+                    icon={<AppWindow size={15} />}
+                    label="Apps"
+                  />
+                  <FilterButton
+                    active={kindFilter === 'library'}
+                    onClick={() => selectKindFilter('library')}
+                    icon={<LibraryBig size={15} />}
+                    label="Bibliotheken"
+                  />
+                  <FilterButton
+                    active={kindFilter === 'system'}
+                    onClick={() => selectKindFilter('system')}
+                    icon={<Cpu size={15} />}
+                    label="System"
+                  />
+                  <FilterButton
+                    active={standardOnly}
+                    onClick={() => setStandardOnly((value) => !value)}
+                    icon={<Leaf size={15} />}
+                    label="Mint-Standard"
+                  />
+                </div>
               </div>
-            )}
 
-            {!loading && !error && visiblePackages.length === 0 && (
-              <div className="table-state empty">
-                <Search size={30} />
-                <strong>Keine passenden Pakete gefunden</strong>
-                <span>Passe Suche oder Filter an.</span>
+              <div className="secondary-toolbar">
+                <div className="source-tabs" role="tablist" aria-label="Paketquelle">
+                  {(['all', 'apt', 'flatpak', 'snap'] as const).map((source) => {
+                    if (source !== 'all' && data && !data.availableSources[source]) return null
+                    return (
+                      <button
+                        key={source}
+                        type="button"
+                        role="tab"
+                        aria-selected={sourceFilter === source}
+                        className={sourceFilter === source ? 'source-tab active' : 'source-tab'}
+                        onClick={() => setSourceFilter(source)}
+                      >
+                        {source === 'all' ? 'Alle Quellen' : sourceLabels[source]}
+                        <span>{sourceCounts[source]}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+
+                <label className="install-filter">
+                  <Layers3 size={15} />
+                  <select
+                    value={installFilter}
+                    onChange={(event) => setInstallFilter(event.target.value as InstallFilter)}
+                    aria-label="Installationsstatus filtern"
+                  >
+                    <option value="all">Jeder Installationsstatus</option>
+                    <option value="manual">Manuell installiert</option>
+                    <option value="auto">Automatische Abhängigkeit</option>
+                  </select>
+                </label>
               </div>
-            )}
-          </div>
 
-          <div className="pagination">
-            <span>
-              {filteredPackages.length === 0
-                ? '0 Pakete'
-                : `${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, filteredPackages.length)} von ${filteredPackages.length.toLocaleString('de-DE')}`}
-            </span>
+              {error && (
+                <div className="error-banner" role="alert">
+                  <strong>Paketliste konnte nicht geladen werden</strong>
+                  <span>{error}</span>
+                  <button type="button" className="button button-secondary" onClick={() => void loadData(true)}>
+                    Erneut versuchen
+                  </button>
+                </div>
+              )}
+
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th className="selection-column">
+                        <SelectAllCheckbox
+                          checked={allVisibleSelected}
+                          indeterminate={someVisibleSelected && !allVisibleSelected}
+                          onChange={toggleVisibleSelection}
+                          disabled={visibleSelectablePackages.length === 0}
+                        />
+                      </th>
+                      <SortHeader label="Paket" column="name" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} className="col-name" />
+                      <SortHeader label="Quelle" column="source" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} className="col-source" />
+                      <SortHeader label="Art" column="kind" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} className="col-kind" />
+                      <th className="col-version">Version</th>
+                      <SortHeader label="Größe" column="size" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} className="col-size" />
+                      <th className="col-status">Status</th>
+                      <th className="col-action">
+                        <span className="sr-only">Aktionen</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {loading
+                      ? Array.from({ length: 8 }, (_, index) => <SkeletonRow key={index} />)
+                      : visiblePackages.map((pkg) => (
+                          <PackageRow
+                            key={pkg.id}
+                            pkg={pkg}
+                            maxSizeBytes={maxSizeBytes}
+                            selected={selectedPackageIds.has(pkg.id)}
+                            inspected={inspectedPackageId === pkg.id}
+                            onInspect={() =>
+                              setInspectedPackageId((current) => (current === pkg.id ? null : pkg.id))
+                            }
+                            onToggle={() => togglePackageSelection(pkg)}
+                            onUninstall={() => setUninstallPackages([pkg])}
+                          />
+                        ))}
+                  </tbody>
+                </table>
+
+                {loading && (
+                  <div className="sr-only" role="status">
+                    Installierte Pakete werden gelesen
+                  </div>
+                )}
+
+                {!loading && !error && visiblePackages.length === 0 && (
+                  <div className="table-state empty">
+                    <Search size={30} />
+                    <strong>Keine passenden Pakete gefunden</strong>
+                    <span>Passe Suche oder Filter an.</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="pagination">
+                <span>
+                  {sortedPackages.length === 0
+                    ? '0 Pakete'
+                    : `${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, sortedPackages.length)} von ${sortedPackages.length.toLocaleString('de-DE')}`}
+                </span>
+                <div>
+                  <button
+                    type="button"
+                    className="icon-button pagination-button"
+                    onClick={() => setPage((current) => Math.max(1, current - 1))}
+                    disabled={page <= 1}
+                    aria-label="Vorherige Seite"
+                  >
+                    <ChevronLeft size={18} />
+                  </button>
+                  <span>
+                    Seite {page} / {pageCount}
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-button pagination-button"
+                    onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
+                    disabled={page >= pageCount}
+                    aria-label="Nächste Seite"
+                  >
+                    <ChevronRight size={18} />
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+
+          <footer className="footer">
+            <ShieldCheck size={15} />
+            <span>Deep Uninstaller fragt nie pauschal nach Root. Nur der bestätigte Löschvorgang wird erhöht.</span>
+          </footer>
+        </main>
+
+        {inspectedPackage && activeNav !== 'cleanup' && (
+          <PackageInspector
+            pkg={inspectedPackage}
+            onClose={() => setInspectedPackageId(null)}
+            onUninstall={(pkg) => setUninstallPackages([pkg])}
+          />
+        )}
+      </div>
+
+      {selectedPackages.length > 0 && activeNav !== 'cleanup' && (
+        <div
+          className={
+            inspectedPackage
+              ? 'floating-selection-dock with-inspector'
+              : 'floating-selection-dock'
+          }
+          role="status"
+          aria-live="polite"
+        >
+          <div className="dock-summary">
+            <span className="dock-pill">{selectedPackages.length}</span>
             <div>
-              <button
-                type="button"
-                className="icon-button pagination-button"
-                onClick={() => setPage((current) => Math.max(1, current - 1))}
-                disabled={page <= 1}
-                aria-label="Vorherige Seite"
-              >
-                <ChevronLeft size={18} />
-              </button>
-              <span>Seite {page} / {pageCount}</span>
-              <button
-                type="button"
-                className="icon-button pagination-button"
-                onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
-                disabled={page >= pageCount}
-                aria-label="Nächste Seite"
-              >
-                <ChevronRight size={18} />
-              </button>
+              <strong>{selectedPackages.length === 1 ? 'Paket ausgewählt' : 'Pakete ausgewählt'}</strong>
+              <span>{formatBytes(selectedSize)} · maximal 25 Pakete</span>
             </div>
           </div>
-        </section>
-
-        <footer className="footer">
-          <ShieldCheck size={15} />
-          <span>Deep Uninstaller fragt nie pauschal nach Root. Nur der bestätigte Löschvorgang wird erhöht.</span>
-        </footer>
-      </main>
+          {selectionError && (
+            <span className="selection-error" role="alert">
+              {selectionError}
+            </span>
+          )}
+          <div className="selection-actions">
+            <button type="button" className="text-button" onClick={clearSelection}>
+              Auswahl aufheben
+            </button>
+            <button
+              type="button"
+              className="button button-danger"
+              onClick={() => setUninstallPackages(selectedPackages)}
+            >
+              <Trash2 size={16} />
+              Auswahl tief deinstallieren
+            </button>
+          </div>
+        </div>
+      )}
 
       {uninstallPackages && (
         <UninstallDialog
@@ -593,6 +910,13 @@ export default function App() {
       {showResidues && (
         <ResidueDialog
           onClose={() => setShowResidues(false)}
+          onRemoved={() => void loadData(true)}
+        />
+      )}
+
+      {showAutoremove && (
+        <AutoremoveDialog
+          onClose={() => setShowAutoremove(false)}
           onRemoved={() => void loadData(true)}
         />
       )}
@@ -620,8 +944,8 @@ export default function App() {
         <div className="drop-overlay" role="presentation">
           <div className="drop-card">
             <PackagePlus size={34} />
-            <strong>tar.gz hier ablegen</strong>
-            <span>Fertige portable Apps werden vor der Installation geprüft.</span>
+            <strong>Archiv hier ablegen</strong>
+            <span>Fertige portable Apps (.tar.gz, .tar.xz, .tar.zst) werden vor der Installation geprüft.</span>
           </div>
         </div>
       )}
@@ -629,25 +953,37 @@ export default function App() {
   )
 }
 
-function StatCard({
-  icon,
+function SortHeader({
   label,
-  value,
-  tone
+  column,
+  sortBy,
+  sortDir,
+  onSort,
+  className
 }: {
-  icon: React.ReactNode
   label: string
-  value: string
-  tone: 'green' | 'blue' | 'amber' | 'violet'
+  column: SortKey
+  sortBy: SortKey
+  sortDir: SortDir
+  onSort: (key: SortKey) => void
+  className?: string
 }) {
+  const active = sortBy === column
+  const Icon = active ? (sortDir === 'asc' ? ArrowUp : ArrowDown) : ArrowUpDown
   return (
-    <article className="stat-card">
-      <div className={`stat-icon ${tone}`}>{icon}</div>
-      <div>
+    <th
+      className={className}
+      aria-sort={active ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+    >
+      <button
+        type="button"
+        className={active ? 'sort-button active' : 'sort-button'}
+        onClick={() => onSort(column)}
+      >
         <span>{label}</span>
-        <strong>{value}</strong>
-      </div>
-    </article>
+        <Icon size={13} />
+      </button>
+    </th>
   )
 }
 
@@ -696,20 +1032,81 @@ function SelectAllCheckbox({
   )
 }
 
+function SkeletonRow() {
+  return (
+    <tr className="skeleton-row" aria-hidden="true">
+      <td className="selection-cell">
+        <span className="skeleton-box checkbox" />
+      </td>
+      <td>
+        <div className="package-name-cell">
+          <span className="skeleton-box icon" />
+          <div className="package-copy">
+            <span className="skeleton-line title" />
+            <span className="skeleton-line sub" />
+          </div>
+        </div>
+      </td>
+      <td>
+        <span className="skeleton-box badge" />
+      </td>
+      <td>
+        <span className="skeleton-line short" />
+      </td>
+      <td>
+        <span className="skeleton-line short" />
+      </td>
+      <td>
+        <span className="skeleton-line short" />
+      </td>
+      <td>
+        <span className="skeleton-box badge" />
+      </td>
+      <td className="action-cell">
+        <span className="skeleton-box action" />
+      </td>
+    </tr>
+  )
+}
+
 function PackageRow({
   pkg,
+  maxSizeBytes,
   selected,
+  inspected,
+  onInspect,
   onToggle,
   onUninstall
 }: {
   pkg: InstalledPackage
+  maxSizeBytes: number
   selected: boolean
+  inspected: boolean
+  onInspect: () => void
   onToggle: () => void
   onUninstall: () => void
 }) {
+  const hasHomepage = /^https?:\/\//i.test(pkg.homepage)
+  const sizeRatio = pkg.sizeBytes > 0 ? Math.max(4, Math.round((pkg.sizeBytes / maxSizeBytes) * 100)) : 0
+  const sizeTone =
+    pkg.sizeBytes >= 500 * 1024 * 1024
+      ? 'heavy'
+      : pkg.sizeBytes >= 100 * 1024 * 1024
+        ? 'medium'
+        : 'light'
+
   return (
-    <tr className={selected ? 'selected-row' : ''}>
-      <td className="selection-cell">
+    <tr
+      className={[
+        selected ? 'selected-row' : '',
+        inspected ? 'inspected-row' : '',
+        'clickable-row'
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      onClick={onInspect}
+    >
+      <td className="selection-cell" onClick={(event) => event.stopPropagation()}>
         <input
           type="checkbox"
           className="package-select"
@@ -721,14 +1118,27 @@ function PackageRow({
       </td>
       <td>
         <div className="package-name-cell">
-          <div className={`package-icon ${pkg.kind}`}>
-            {pkg.kind === 'application' ? <AppWindow size={18} /> : pkg.kind === 'library' ? <LibraryBig size={18} /> : <Package size={18} />}
-          </div>
+          <PackageIcon pkg={pkg} size="md" />
           <div className="package-copy">
             <div className="package-title-line">
               <strong title={pkg.displayName}>{pkg.displayName}</strong>
               {pkg.isMintStandard && (
-                <span className="mint-standard-badge"><Leaf size={10} /> Mint-Standard</span>
+                <span className="mint-standard-badge">
+                  <Leaf size={10} /> Mint-Standard
+                </span>
+              )}
+              {hasHomepage && (
+                <a
+                  href={pkg.homepage}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="homepage-link"
+                  title={pkg.homepage}
+                  aria-label={`Homepage von ${pkg.displayName} öffnen`}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <ExternalLink size={13} />
+                </a>
               )}
             </div>
             <span title={pkg.description}>{pkg.description}</span>
@@ -736,22 +1146,41 @@ function PackageRow({
           </div>
         </div>
       </td>
-      <td><span className={`source-badge ${pkg.source}`}>{sourceLabels[pkg.source]}</span></td>
-      <td><span className={`kind-label ${pkg.kind}`}>{kindLabels[pkg.kind]}</span></td>
-      <td className="version-cell">{pkg.version}</td>
-      <td className="size-cell">{formatBytes(pkg.sizeBytes)}</td>
-      <td>
+      <td className="col-source">
+        <span className={`source-badge ${pkg.source}`}>{sourceLabels[pkg.source]}</span>
+      </td>
+      <td className="col-kind">
+        <span className={`kind-label ${pkg.kind}`}>{kindLabels[pkg.kind]}</span>
+      </td>
+      <td className="version-cell col-version" title={pkg.version}>
+        {pkg.version}
+      </td>
+      <td className="size-cell col-size">
+        <div className="size-cell-inner">
+          <span>{formatBytes(pkg.sizeBytes)}</span>
+          {sizeRatio > 0 && (
+            <div className="size-bar-track" aria-hidden="true">
+              <span className={`size-bar-fill ${sizeTone}`} style={{ width: `${sizeRatio}%` }} />
+            </div>
+          )}
+        </div>
+      </td>
+      <td className="col-status">
         <div className="status-cell">
           {pkg.isProtected ? (
-            <span className="status-badge protected"><LockKeyhole size={12} /> Geschützt</span>
+            <span className="status-badge protected">
+              <LockKeyhole size={12} /> Geschützt
+            </span>
           ) : pkg.isManual ? (
-            <span className="status-badge manual"><Check size={12} /> Manuell</span>
+            <span className="status-badge manual">
+              <Check size={12} /> Manuell
+            </span>
           ) : (
             <span className="status-badge auto">Automatisch</span>
           )}
         </div>
       </td>
-      <td className="action-cell">
+      <td className="action-cell col-action" onClick={(event) => event.stopPropagation()}>
         <button
           type="button"
           className="uninstall-button"

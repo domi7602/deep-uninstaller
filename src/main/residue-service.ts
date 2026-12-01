@@ -1,6 +1,8 @@
-import { lstat } from 'node:fs/promises'
+import { lstat, readFile } from 'node:fs/promises'
 import type { ConfigResidue, ResiduePurgeResult, ResidueScanResult } from '../shared/types'
-import { runSuccessful } from './command-runner'
+import { mapConcurrent, runSuccessful } from './command-runner'
+import { invalidatePackageCache } from './package-service'
+import { isProtectedPackage, validatePackageName } from './protected-packages'
 
 interface ResidueStatusEntry {
   name: string
@@ -54,7 +56,29 @@ export function validateResidueIds(ids: string[]): string[] {
   return uniqueIds
 }
 
+function dpkgDefaultArch(): string {
+  if (process.arch === 'x64') return 'amd64'
+  if (process.arch === 'ia32') return 'i386'
+  return process.arch
+}
+
 async function registeredFilesOf(name: string): Promise<string[]> {
+  if (!validatePackageName('apt', name)) return []
+
+  const candidates = [`/var/lib/dpkg/info/${name}.list`]
+  if (!name.includes(':')) {
+    candidates.push(`/var/lib/dpkg/info/${name}:${dpkgDefaultArch()}.list`)
+  }
+
+  for (const listPath of candidates) {
+    try {
+      const content = await readFile(listPath, 'utf8')
+      return parseRegisteredFiles(content)
+    } catch {
+      // Fallback auf nächstes Muster oder dpkg-query -L.
+    }
+  }
+
   try {
     const result = await runSuccessful('/usr/bin/dpkg-query', ['-L', name], {
       timeoutMs: 30_000,
@@ -89,17 +113,18 @@ async function measureFiles(paths: string[]): Promise<{ files: string[]; fileCou
 async function buildResidues(): Promise<ConfigResidue[]> {
   const query = await runSuccessful(
     '/usr/bin/dpkg-query',
-    ['-W', '-f=${binary:Package}\\t${db:Status-Abbrev}\\t${Version}\\t${binary:Summary}\\n'],
+    ['-W', '-f=${binary:Package}\t${db:Status-Abbrev}\t${Version}\t${binary:Summary}\n'],
     { maxBufferBytes: 32 * 1024 * 1024 }
   )
 
-  const entries = parseResidueStatus(query.stdout).filter((entry) => entry.status.startsWith('rc'))
-  const residues: ConfigResidue[] = []
+  const entries = parseResidueStatus(query.stdout).filter(
+    (entry) => entry.status.startsWith('rc') && !isProtectedPackage(entry.name, 'apt', false)
+  )
 
-  for (const entry of entries) {
+  const residues = await mapConcurrent(entries, 16, async (entry): Promise<ConfigResidue> => {
     const registered = await registeredFilesOf(entry.name)
     const measured = await measureFiles(registered)
-    residues.push({
+    return {
       id: `residue:${entry.name}`,
       name: entry.name,
       version: entry.version,
@@ -107,8 +132,8 @@ async function buildResidues(): Promise<ConfigResidue[]> {
       files: measured.files,
       fileCount: measured.fileCount,
       sizeBytes: measured.sizeBytes
-    })
-  }
+    }
+  })
 
   return residues.sort((a, b) => a.name.localeCompare(b.name, 'de'))
 }
@@ -135,6 +160,9 @@ export async function purgeConfigResidues(
     if (!residue) {
       throw new Error('Ein ausgewählter Rest existiert nicht mehr. Bitte liste die Reste neu.')
     }
+    if (isProtectedPackage(residue.name, 'apt', false)) {
+      throw new Error(`Geschützte Paketkonfiguration darf nicht entfernt werden: ${residue.name}`)
+    }
     chosen.push(residue)
   }
 
@@ -152,6 +180,7 @@ export async function purgeConfigResidues(
   )
 
   invalidateResidueCache()
+  invalidatePackageCache()
   const freedBytes = chosen.reduce((sum, residue) => sum + residue.sizeBytes, 0)
   return { removed: names, freedBytes }
 }

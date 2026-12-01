@@ -12,6 +12,7 @@ import {
   X
 } from 'lucide-react'
 import type { RepositoryCandidate, RepositoryScanResult } from '@shared/types'
+import Modal from './Modal'
 
 type Phase = 'loading' | 'ready' | 'running' | 'success' | 'error'
 
@@ -132,8 +133,7 @@ export default function RepositoryDialog({
   const removableCount = scan?.repositories.filter((repo) => repo.removable).length ?? 0
 
   return (
-    <div className="modal-backdrop" role="presentation">
-      <section className="modal repo-modal" role="dialog" aria-modal="true" aria-labelledby="repo-title">
+    <Modal labelledBy="repo-title" className="repo-modal" busy={busy} onClose={onClose}>
         <header className="modal-header">
           <div className="modal-title-wrap">
             <div className={`modal-icon ${phase === 'success' ? 'success' : phase === 'error' ? 'danger' : 'repo'}`}>
@@ -286,7 +286,6 @@ export default function RepositoryDialog({
             )}
           </div>
         </footer>
-      </section>
-    </div>
+    </Modal>
   )
 }

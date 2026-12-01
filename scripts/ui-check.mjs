@@ -26,9 +26,10 @@ const cancelLabel = 'Abbrechen'
 const stateDir = mkdtempSync(join(tmpdir(), 'deep-uninstaller-ui-'))
 const profile = join(stateDir, 'profile')
 const home = join(stateDir, 'home')
+const chromeConfig = join(home, '.config', 'google-chrome')
 const localArchive = join(stateDir, 'portable-ui-check.tar.gz')
 const localRoot = join(home, '.local', 'opt', 'deep-uninstaller-apps')
-mkdirSync(home, { recursive: true })
+mkdirSync(chromeConfig, { recursive: true })
 const env = { ...process.env, DEEP_UNINSTALLER_LOCAL_HOME: home, AGENT_DESKTOP_HOME: stateDir }
 
 const sampleSource = join(stateDir, 'sample-source')
@@ -77,6 +78,15 @@ function affectedPackages(dialog) {
   assert(listStart >= 0, 'Der Vorschau fehlt der Abschnitt für betroffene Pakete.')
   const listEnd = dialogNodes.findIndex((node, index) => index > listStart && node.role === 'heading')
   return dialogNodes.slice(listStart + 1, listEnd < 0 ? undefined : listEnd)
+}
+
+function assertUninstallOptionsUnchecked(dialog) {
+  const checkboxes = [...nodes(dialog)].filter(node => node.role === 'checkbox')
+  assert(checkboxes.some(node => node.name?.includes(chromeConfig)),
+    'Die Vorschau muss den temporären Chrome-Konfigurationsordner als Option anzeigen.')
+  const preselected = checkboxes.filter(node => node.states?.includes('checked'))
+  assert.deepEqual(preselected.map(node => node.name), [],
+    'In der Deinstallationsvorschau darf kein Kästchen vorausgewählt sein.')
 }
 
 function* nodes(node) {
@@ -202,7 +212,10 @@ try {
     `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--force-renderer-accessibility'
   ]
   if (fromBuild) launchArgs.push(fileURLToPath(new URL('..', import.meta.url)))
-  child = spawn(executable, launchArgs, { stdio: 'ignore', env: { ...env, ELECTRON_RENDERER_URL: '' } })
+  child = spawn(executable, launchArgs, {
+    stdio: 'ignore',
+    env: { ...env, HOME: home, ELECTRON_RENDERER_URL: '' }
+  })
   await once(child, 'spawn')
   const { windowId, endpoint } = await waitForApp(child)
   snapshot(windowId, '--wait-for', `textfield:${searchLabel}`, '--wait-timeout', '6500')
@@ -237,6 +250,7 @@ try {
   }
   let confirm = findNode(dialog, 'button', 'Jetzt tief deinstallieren')
   assert(confirm?.states?.includes('disabled'), 'Die Mehrfach-Deinstallation muss ohne Bestätigung gesperrt sein.')
+  assertUninstallOptionsUnchecked(dialog)
   let cancel = findNode(dialog, 'button', cancelLabel)
   assert(cancel?.ref_id, 'Die Mehrfach-Vorschau fehlt die Schaltfläche zum Abbrechen.')
   desktop('click', cancel.ref_id)
@@ -266,6 +280,7 @@ try {
     'Chrome fehlt in der Liste der betroffenen Pakete.')
   confirm = findNode(dialog, 'button', 'Jetzt tief deinstallieren')
   assert(confirm?.states?.includes('disabled'), 'Die Deinstallation muss ohne Bestätigung gesperrt sein.')
+  assertUninstallOptionsUnchecked(dialog)
   cancel = findNode(dialog, 'button', cancelLabel)
   assert(cancel?.ref_id, 'Die Vorschau fehlt die Schaltfläche zum Abbrechen.')
   desktop('click', cancel.ref_id)
@@ -278,6 +293,7 @@ try {
   assert(findNode(after, 'statictext', targetPackage), 'Die App kehrte nicht zur Chrome-Suche zurück.')
   assert.deepEqual(trackedPackages.map(packageStatus), before,
     'Der Paketstatus oder die Version von Chrome oder Deep Uninstaller hat sich geändert.')
+  assert(existsSync(chromeConfig), 'Der temporäre Konfigurationsordner muss nach dem Abbrechen erhalten bleiben.')
 
   await dropArchive(endpoint, localArchive)
   let localPreview = snapshot(windowId, '--wait-for', 'heading:Erkannter Startpunkt', '--wait-timeout', '20000')

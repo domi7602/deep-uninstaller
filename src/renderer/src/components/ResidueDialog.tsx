@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import type { ConfigResidue, ResiduePurgeResult, ResidueScanResult } from '@shared/types'
 import { formatBytes } from '../format'
+import Modal from './Modal'
 
 type Phase = 'loading' | 'ready' | 'running' | 'success' | 'error'
 
@@ -118,8 +119,7 @@ export default function ResidueDialog({
   const busy = phase === 'running'
 
   return (
-    <div className="modal-backdrop" role="presentation">
-      <section className="modal repo-modal" role="dialog" aria-modal="true" aria-labelledby="residue-title">
+    <Modal labelledBy="residue-title" className="repo-modal" busy={busy} onClose={onClose}>
         <header className="modal-header">
           <div className="modal-title-wrap">
             <div className={`modal-icon ${phase === 'success' ? 'success' : phase === 'error' ? 'danger' : 'repo'}`}>
@@ -269,7 +269,6 @@ export default function ResidueDialog({
             )}
           </div>
         </footer>
-      </section>
-    </div>
+    </Modal>
   )
 }

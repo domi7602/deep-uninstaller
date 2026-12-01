@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
+import { createReadStream, rmSync } from 'node:fs'
 import {
+  cp,
   lstat,
   mkdir,
   mkdtemp,
@@ -38,6 +39,7 @@ const MAX_UNPACKED_BYTES = 2 * 1024 * 1024 * 1024
 const MAX_ENTRIES = 50_000
 const PREVIEW_TTL_MS = 10 * 60_000
 const LOCAL_ID_PATTERN = /^local-[a-f0-9]{16}$/
+const SUPPORTED_ARCHIVE_PATTERN = /\.(tar\.gz|tgz|tar\.xz|txz|tar\.zst|tzst)$/i
 
 type TarEntryType = 'file' | 'directory'
 
@@ -62,6 +64,7 @@ interface CachedPreview {
   manifestPath: string
   fileCount: number
   totalBytes: number
+  stagedDir?: string
   expiresAt: number
 }
 
@@ -77,6 +80,31 @@ let localOperationInProgress = false
 
 export function isLocalInstallInProgress(): boolean {
   return localOperationInProgress
+}
+
+export function isSupportedArchive(archivePath: string): boolean {
+  return SUPPORTED_ARCHIVE_PATTERN.test(archivePath)
+}
+
+export function cleanupLocalStagingSync(): void {
+  for (const cached of previewCache.values()) {
+    if (cached.stagedDir) {
+      try {
+        rmSync(cached.stagedDir, { recursive: true, force: true })
+      } catch {
+        // Best-effort Bereinigung beim Beenden.
+      }
+      cached.stagedDir = undefined
+    }
+  }
+  previewCache.clear()
+}
+
+function disposeStagedPreview(cached: CachedPreview | undefined): void {
+  if (!cached?.stagedDir) return
+  const dir = cached.stagedDir
+  cached.stagedDir = undefined
+  void rm(dir, { recursive: true, force: true }).catch(() => {})
 }
 
 function managedPaths(): ManagedPaths {
@@ -110,6 +138,19 @@ async function hashFile(path: string): Promise<string> {
   const stream = createReadStream(path)
   for await (const chunk of stream) hash.update(chunk)
   return hash.digest('hex')
+}
+
+async function assertDecompressorAvailable(archivePath: string): Promise<void> {
+  if (!(await commandExists('/usr/bin/tar'))) throw new Error('tar ist nicht installiert.')
+  if (/\.(tar\.xz|txz)$/i.test(archivePath) && !(await commandExists('/usr/bin/xz'))) {
+    throw new Error('Für .tar.xz-Archive wird xz (/usr/bin/xz) benötigt.')
+  }
+  if (/\.(tar\.zst|tzst)$/i.test(archivePath) && !(await commandExists('/usr/bin/zstd'))) {
+    throw new Error('Für .tar.zst-Archive wird zstd (/usr/bin/zstd) benötigt.')
+  }
+  if (/\.(tar\.gz|tgz)$/i.test(archivePath) && !(await commandExists('/usr/bin/gzip'))) {
+    throw new Error('Für .tar.gz-Archive wird gzip (/usr/bin/gzip) benötigt.')
+  }
 }
 
 function parseTarListing(output: string): TarEntry[] {
@@ -232,8 +273,7 @@ function slugify(value: string): string {
 
 function archiveDisplayName(archivePath: string): string {
   return basename(archivePath)
-    .replace(/\.tar\.gz$/i, '')
-    .replace(/\.tgz$/i, '')
+    .replace(SUPPORTED_ARCHIVE_PATTERN, '')
     .replace(/[-_]+/g, ' ')
     .trim() || 'Portable App'
 }
@@ -269,7 +309,7 @@ async function extractArchive(
   stripComponents: number
 ): Promise<void> {
   const args = [
-    '-xzf',
+    '-xaf',
     archivePath,
     '-C',
     destination,
@@ -291,9 +331,11 @@ async function inspectArchive(
   iconRelative?: string
   warnings: string[]
   blockReason?: string
+  stagedDir?: string
 }> {
   const previewRoot = await mkdtemp(join(tmpdir(), 'deep-local-preview-'))
   const warnings: string[] = []
+  let keepStaged = false
   try {
     await extractArchive(archivePath, previewRoot, stripComponents)
     await assertNoLinks(previewRoot)
@@ -364,30 +406,41 @@ async function inspectArchive(
       } else {
         blockReason = 'Kein fertiges ausführbares Linux-Programm wurde im Archiv erkannt.'
       }
+    } else {
+      keepStaged = true
     }
 
-    return { name, entrypointRelative, iconRelative, warnings, blockReason }
+    return {
+      name,
+      entrypointRelative,
+      iconRelative,
+      warnings,
+      blockReason,
+      stagedDir: keepStaged ? previewRoot : undefined
+    }
   } finally {
-    await rm(previewRoot, { recursive: true, force: true })
+    if (!keepStaged) {
+      await rm(previewRoot, { recursive: true, force: true })
+    }
   }
 }
 
 export async function previewLocalInstall(archivePath: string): Promise<LocalInstallPreview> {
   if (typeof archivePath !== 'string' || !isAbsolute(archivePath)) {
-    throw new Error('Bitte wähle eine lokale tar.gz-Datei aus.')
+    throw new Error('Bitte wähle ein lokales Archiv (.tar.gz, .tar.xz oder .tar.zst) aus.')
   }
-  if (!/\.(tar\.gz|tgz)$/i.test(archivePath)) {
-    throw new Error('Diese Version unterstützt nur tar.gz- und tgz-Archive.')
+  if (!isSupportedArchive(archivePath)) {
+    throw new Error('Diese Version unterstützt tar.gz-, tar.xz- und tar.zst-Archive.')
   }
   const archiveStat = await stat(archivePath)
   if (!archiveStat.isFile()) throw new Error('Der ausgewählte Pfad ist keine Datei.')
   if (archiveStat.size > MAX_ARCHIVE_BYTES) {
     throw new Error('Das Archiv ist größer als 512 MiB.')
   }
-  if (!(await commandExists('/usr/bin/tar'))) throw new Error('tar ist nicht installiert.')
+  await assertDecompressorAvailable(archivePath)
 
   const listing = await runSuccessful('/usr/bin/tar', [
-    '-tvzf',
+    '-tvaf',
     archivePath,
     '--numeric-owner',
     '--quoting-style=escape'
@@ -428,6 +481,13 @@ export async function previewLocalInstall(archivePath: string): Promise<LocalIns
     blockReason: inspected.blockReason
   }
 
+  for (const [cachedId, cached] of previewCache) {
+    if (cached.expiresAt < Date.now() || cachedId === id) {
+      disposeStagedPreview(cached)
+      previewCache.delete(cachedId)
+    }
+  }
+
   if (inspected.entrypointRelative) {
     previewCache.set(id, {
       id,
@@ -443,11 +503,9 @@ export async function previewLocalInstall(archivePath: string): Promise<LocalIns
       manifestPath: preview.manifestPath,
       fileCount,
       totalBytes,
+      stagedDir: inspected.stagedDir,
       expiresAt: Date.now() + PREVIEW_TTL_MS
     })
-  }
-  for (const [cachedId, cached] of previewCache) {
-    if (cached.expiresAt < Date.now()) previewCache.delete(cachedId)
   }
   return preview
 }
@@ -456,8 +514,8 @@ function desktopValue(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n')
 }
 
-function desktopExec(value: string): string {
-  return `"${value.replace(/(["\\`$])/g, '\\$1')}"`
+export function desktopExec(value: string): string {
+  return `"${value.replace(/(["\\`$])/g, '\\$1').replace(/%/g, '%%')}"`
 }
 
 async function writeAtomic(path: string, content: string, mode = 0o644): Promise<void> {
@@ -465,6 +523,16 @@ async function writeAtomic(path: string, content: string, mode = 0o644): Promise
   const temporary = join(dirname(path), `.${basename(path)}.${process.pid}.${Date.now()}.tmp`)
   await writeFile(temporary, content, { mode })
   await rename(temporary, path)
+}
+
+async function refreshDesktopDatabase(applicationsDir: string): Promise<void> {
+  if (await commandExists('/usr/bin/update-desktop-database')) {
+    try {
+      await runSuccessful('/usr/bin/update-desktop-database', [applicationsDir], { timeoutMs: 30_000 })
+    } catch {
+      // Der Starter funktioniert auch ohne Aktualisierung des Desktop-Caches.
+    }
+  }
 }
 
 function validateLocalAppManifest(value: unknown, expectedId: string, paths: ManagedPaths): LocalApp {
@@ -520,6 +588,8 @@ export async function installLocalApp(
   }
   const cached = previewCache.get(previewId)
   if (!cached || cached.expiresAt < Date.now()) {
+    disposeStagedPreview(cached)
+    previewCache.delete(previewId)
     throw new Error('Die Installationsvorschau ist abgelaufen. Bitte das Archiv erneut auswählen.')
   }
   localOperationInProgress = true
@@ -534,27 +604,55 @@ export async function installLocalApp(
     if (currentHash !== cached.sha256) {
       throw new Error('Das Archiv wurde seit der Vorschau verändert. Bitte erneut auswählen.')
     }
-    if (await pathExists(cached.targetDir) || await pathExists(cached.desktopEntry)) {
+    if ((await pathExists(cached.targetDir)) || (await pathExists(cached.desktopEntry))) {
       throw new Error('Diese portable App ist bereits installiert.')
     }
 
     await mkdir(paths.root, { recursive: true })
     await mkdir(paths.applications, { recursive: true })
     await mkdir(paths.manifests, { recursive: true })
-    staging = await mkdtemp(join(paths.root, '.staging-'))
-    emitter({ state: 'running', message: 'Dateien werden sicher entpackt …', progress: 35 })
-    await extractArchive(cached.archivePath, staging, cached.stripComponents)
-    await assertNoLinks(staging)
+
+    const stagedDir = cached.stagedDir
+    if (stagedDir && (await pathExists(stagedDir))) {
+      emitter({ state: 'running', message: 'Geprüfte Dateien werden übernommen …', progress: 45 })
+      await assertNoLinks(stagedDir)
+      const signature = await readSignature(join(stagedDir, cached.entrypointRelative))
+      if (!signature.elf) throw new Error('Der erkannte Startpunkt ist kein ausführbares Linux-Programm.')
+
+      try {
+        await rename(stagedDir, cached.targetDir)
+        cached.stagedDir = undefined
+        installedTarget = true
+      } catch (renameError) {
+        if ((renameError as NodeJS.ErrnoException).code !== 'EXDEV') throw renameError
+        staging = await mkdtemp(join(paths.root, '.staging-'))
+        await cp(stagedDir, staging, {
+          recursive: true,
+          verbatimSymlinks: true,
+          force: true
+        })
+        await assertNoLinks(staging)
+        emitter({ state: 'running', message: 'Portable App wird installiert …', progress: 70 })
+        await rename(staging, cached.targetDir)
+        staging = ''
+        installedTarget = true
+      }
+    } else {
+      staging = await mkdtemp(join(paths.root, '.staging-'))
+      emitter({ state: 'running', message: 'Dateien werden sicher entpackt …', progress: 35 })
+      await extractArchive(cached.archivePath, staging, cached.stripComponents)
+      await assertNoLinks(staging)
+      const stagedEntrypoint = join(staging, cached.entrypointRelative)
+      const signature = await readSignature(stagedEntrypoint)
+      if (!signature.elf) throw new Error('Der erkannte Startpunkt ist kein ausführbares Linux-Programm.')
+
+      emitter({ state: 'running', message: 'Portable App wird installiert …', progress: 65 })
+      await rename(staging, cached.targetDir)
+      staging = ''
+      installedTarget = true
+    }
+
     const entrypoint = join(cached.targetDir, cached.entrypointRelative)
-    const stagedEntrypoint = join(staging, cached.entrypointRelative)
-    const signature = await readSignature(stagedEntrypoint)
-    if (!signature.elf) throw new Error('Der erkannte Startpunkt ist kein ausführbares Linux-Programm.')
-
-    emitter({ state: 'running', message: 'Portable App wird installiert …', progress: 65 })
-    await rename(staging, cached.targetDir)
-    staging = ''
-    installedTarget = true
-
     const icon = cached.iconRelative ? join(cached.targetDir, cached.iconRelative) : undefined
     const desktopContent = [
       '[Desktop Entry]',
@@ -587,14 +685,7 @@ export async function installLocalApp(
     await writeAtomic(cached.manifestPath, `${JSON.stringify(app, null, 2)}\n`)
     wroteManifest = true
 
-    if (await commandExists('/usr/bin/update-desktop-database')) {
-      try {
-        await runSuccessful('/usr/bin/update-desktop-database', [paths.applications], { timeoutMs: 30_000 })
-      } catch {
-        // Der Starter funktioniert auch ohne Aktualisierung des Desktop-Caches.
-      }
-    }
-    previewCache.delete(previewId)
+    await refreshDesktopDatabase(paths.applications)
     emitter({ state: 'success', message: `${cached.name} wurde installiert.`, progress: 100 })
     return { app, message: 'Portable App installiert.' }
   } catch (error) {
@@ -604,6 +695,8 @@ export async function installLocalApp(
     emitter({ state: 'error', message: (error as Error).message })
     throw error
   } finally {
+    disposeStagedPreview(cached)
+    previewCache.delete(previewId)
     if (staging) await rm(staging, { recursive: true, force: true }).catch(() => {})
     localOperationInProgress = false
   }
@@ -635,6 +728,19 @@ export async function listLocalApps(): Promise<LocalAppListResult> {
   return { apps: apps.sort((a, b) => a.name.localeCompare(b.name, 'de')) }
 }
 
+export async function resolveLocalAppFolder(id: string): Promise<string> {
+  if (typeof id !== 'string' || !LOCAL_ID_PATTERN.test(id)) throw new Error('Ungültige lokale App-Kennung.')
+  const paths = managedPaths()
+  const manifestPath = join(paths.manifests, `${id}.json`)
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+  const app = validateLocalAppManifest(manifest, id, paths)
+  const info = await lstat(app.targetDir)
+  if (!info.isDirectory() || info.isSymbolicLink()) {
+    throw new Error('Der Programmordner existiert nicht mehr.')
+  }
+  return app.targetDir
+}
+
 export async function removeLocalApp(id: string): Promise<LocalAppRemovalResult> {
   if (typeof id !== 'string' || !LOCAL_ID_PATTERN.test(id)) throw new Error('Ungültige lokale App-Kennung.')
   const paths = managedPaths()
@@ -644,5 +750,6 @@ export async function removeLocalApp(id: string): Promise<LocalAppRemovalResult>
   await rm(app.targetDir, { recursive: true, force: true })
   if (app.desktopEntry) await rm(app.desktopEntry, { force: true })
   await rm(manifestPath, { force: true })
+  await refreshDesktopDatabase(paths.applications)
   return { id: app.id, name: app.name, freedBytes: app.totalBytes }
 }

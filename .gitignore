@@ -1,7 +1,10 @@
 node_modules/
 out/
+.tmp-checks/
 release/
 dist/
 *.log
 .DS_Store
 .vite/
+/target/
+*.rs.bk

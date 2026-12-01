@@ -18,6 +18,13 @@ export interface InstalledPackage {
   isManual: boolean
   isEssential: boolean
   isProtected: boolean
+  iconUrl?: string
+  installedAt?: string
+}
+
+export interface AptCacheInfo {
+  fileCount: number
+  sizeBytes: number
 }
 
 export interface PackageListResult {
@@ -91,6 +98,7 @@ export interface ResiduePurgeResult {
 }
 
 export interface UninstallPreview {
+  previewId: string
   packageIds: string[]
   targets: InstalledPackage[]
   removedPackages: string[]
@@ -102,11 +110,16 @@ export interface UninstallPreview {
 }
 
 export interface UninstallRequest {
+  previewId: string
   packageIds: string[]
   leftoverIds: string[]
   repositoryIds: string[]
   cleanCache: boolean
 }
+
+export type UninstallExecuteResult =
+  | { success: true; message: string }
+  | { success: false; message: string; updatedPreview?: UninstallPreview }
 
 export type UninstallProgress = {
   state: 'running' | 'success' | 'error'
@@ -115,6 +128,31 @@ export type UninstallProgress = {
   log: string[]
   progress?: number
 }
+
+export interface AutoremoveCandidate {
+  name: string
+  version: string
+  sizeBytes: number
+  summary: string
+}
+
+export interface AutoremoveScanResult {
+  previewId: string
+  packages: AutoremoveCandidate[]
+  totalBytes: number
+  blocked: boolean
+  blockedReason?: string
+  scannedAt: string
+}
+
+export interface AutoremoveRemovalResult {
+  removed: string[]
+  freedBytes: number
+}
+
+export type AutoremoveExecuteResult =
+  | AutoremoveRemovalResult
+  | { updatedScan: AutoremoveScanResult }
 
 export interface SystemInfo {
   platform: string
@@ -179,18 +217,24 @@ export type LocalInstallProgress = {
 
 export interface DesktopApi {
   getPathForFile: (file: File) => string
-  listPackages: () => Promise<PackageListResult>
+  listPackages: (force?: boolean) => Promise<PackageListResult>
+  inspectPackageLeftovers: (packageId: string) => Promise<LeftoverCandidate[]>
+  getAptCacheInfo: () => Promise<AptCacheInfo>
+  cleanAptCache: () => Promise<void>
   previewUninstall: (packageIds: string[]) => Promise<UninstallPreview>
-  executeUninstall: (request: UninstallRequest) => Promise<{ success: boolean; message: string }>
+  executeUninstall: (request: UninstallRequest) => Promise<UninstallExecuteResult>
   listRepositories: () => Promise<RepositoryScanResult>
   removeRepositories: (ids: string[]) => Promise<RepositoryRemovalResult>
   listConfigResidues: () => Promise<ResidueScanResult>
   purgeConfigResidues: (ids: string[]) => Promise<ResiduePurgeResult>
+  listAutoremove: (force?: boolean) => Promise<AutoremoveScanResult>
+  executeAutoremove: (previewId: string) => Promise<AutoremoveExecuteResult>
   getSystemInfo: () => Promise<SystemInfo>
   previewLocalInstall: (archivePath: string) => Promise<LocalInstallPreview>
   installLocalApp: (previewId: string) => Promise<LocalInstallResult>
   listLocalApps: () => Promise<LocalAppListResult>
   removeLocalApp: (id: string) => Promise<LocalAppRemovalResult>
+  openLocalAppFolder: (id: string) => Promise<void>
   onLocalInstallProgress: (
     callback: (event: LocalInstallProgress) => void
   ) => () => void

@@ -3,13 +3,22 @@ import { lstat, realpath, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import type { InstalledPackage, LeftoverCandidate, LeftoverKind } from '../shared/types'
-import { basePackageName } from './protected-packages'
-import { runSuccessful } from './command-runner'
+import { mapConcurrent, runSuccessful } from './command-runner'
+import { basePackageName, validatePackageName } from './protected-packages'
 
-const knownPaths: Record<
-  string,
-  Array<{ path: string; kind: LeftoverKind; shared?: boolean; note?: string }>
-> = {
+export interface LeftoverScanOptions {
+  homeDir?: string
+  env?: NodeJS.ProcessEnv
+}
+
+interface CandidateTemplate {
+  path: string
+  kind: LeftoverKind
+  shared?: boolean
+  note?: string
+}
+
+const knownPaths: Record<string, CandidateTemplate[]> = {
   firefox: [
     { path: '.mozilla', kind: 'data', shared: true, note: 'Enthält alle Firefox-Profile.' },
     { path: '.cache/mozilla', kind: 'cache' }
@@ -78,6 +87,20 @@ function safeHomePath(home: string, candidate: string): string | null {
   return target
 }
 
+function resolveXdgRelative(
+  home: string,
+  envValue: string | undefined,
+  fallbackRelative: string
+): string {
+  if (!envValue || !isAbsolute(envValue)) return fallbackRelative
+  const resolved = resolve(envValue)
+  const rel = relative(home, resolved)
+  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    return fallbackRelative
+  }
+  return rel
+}
+
 function leftoverId(packageId: string, path: string): string {
   return `${packageId}:${createHash('sha256').update(path).digest('hex').slice(0, 16)}`
 }
@@ -115,61 +138,109 @@ async function measurePath(path: string): Promise<number> {
 
 export async function scanLeftovers(
   packageIds: string[],
-  packages: InstalledPackage[]
+  packages: InstalledPackage[],
+  options: LeftoverScanOptions = {}
 ): Promise<LeftoverCandidate[]> {
   const selected = new Set(packageIds)
-  const home = homedir()
-  const found = new Map<string, LeftoverCandidate>()
+  const home = options.homeDir ?? homedir()
+  const env = options.env ?? process.env
+  const configRel = resolveXdgRelative(home, env.XDG_CONFIG_HOME, '.config')
+  const cacheRel = resolveXdgRelative(home, env.XDG_CACHE_HOME, '.cache')
+  const dataRel = resolveXdgRelative(home, env.XDG_DATA_HOME, '.local/share')
+  const stateRel = resolveXdgRelative(home, env.XDG_STATE_HOME, '.local/state')
+
+  const pendingById = new Map<
+    string,
+    { packageId: string; path: string; label: string; kind: LeftoverKind; shared: boolean; note?: string }
+  >()
 
   for (const pkg of packages) {
-    if (!selected.has(pkg.id) || pkg.source !== 'apt' || pkg.kind !== 'application') continue
-    const base = basePackageName(pkg.name)
-    const candidates = [
-      ...(knownPaths[base] ?? []),
-      { path: `.config/${base}`, kind: 'config' as const },
-      { path: `.cache/${base}`, kind: 'cache' as const },
-      { path: `.local/share/${base}`, kind: 'data' as const }
-    ]
+    if (!selected.has(pkg.id)) continue
+    let candidates: CandidateTemplate[] = []
+
+    if (pkg.source === 'apt' && pkg.kind === 'application') {
+      const base = basePackageName(pkg.name)
+      if (!validatePackageName('apt', base)) continue
+      candidates = [
+        ...(knownPaths[base] ?? []),
+        { path: `${configRel}/${base}`, kind: 'config' },
+        { path: `${cacheRel}/${base}`, kind: 'cache' },
+        { path: `${dataRel}/${base}`, kind: 'data' },
+        { path: `${stateRel}/${base}`, kind: 'data' }
+      ]
+    } else if (pkg.source === 'flatpak') {
+      if (!validatePackageName('flatpak', pkg.name)) continue
+      candidates = [
+        {
+          path: `.var/app/${pkg.name}`,
+          kind: 'data',
+          shared: false,
+          note: 'Flatpak-Benutzerdaten und Einstellungen (Sandbox).'
+        }
+      ]
+    } else {
+      continue
+    }
 
     for (const candidate of candidates) {
-      const path = safeHomePath(home, candidate.path)
-      if (!path) continue
-      const id = leftoverId(pkg.id, path)
-      if (found.has(id)) continue
-      try {
-        if (!(await isSafeExistingPath(home, path))) continue
-        found.set(id, {
-          id,
-          packageId: pkg.id,
-          path,
-          label: candidate.path,
-          kind: candidate.kind,
-          sizeBytes: await measurePath(path),
-          shared: candidate.shared ?? false,
-          note: candidate.note
-        })
-      } catch {
-        // Nicht vorhandene Datenverzeichnisse werden nicht als Rest ausgewiesen.
-      }
+      const targetPath = safeHomePath(home, candidate.path)
+      if (!targetPath) continue
+      const id = leftoverId(pkg.id, targetPath)
+      if (pendingById.has(id)) continue
+      pendingById.set(id, {
+        packageId: pkg.id,
+        path: targetPath,
+        label: candidate.path,
+        kind: candidate.kind,
+        shared: candidate.shared ?? false,
+        note: candidate.note
+      })
     }
   }
 
-  return [...found.values()].sort((a, b) => b.sizeBytes - a.sizeBytes)
+  const measured = await mapConcurrent(
+    [...pendingById.entries()],
+    8,
+    async ([id, entry]): Promise<LeftoverCandidate | null> => {
+      try {
+        if (!(await isSafeExistingPath(home, entry.path))) return null
+        return {
+          id,
+          packageId: entry.packageId,
+          path: entry.path,
+          label: entry.label,
+          kind: entry.kind,
+          sizeBytes: await measurePath(entry.path),
+          shared: entry.shared,
+          note: entry.note
+        }
+      } catch {
+        // Nicht vorhandene Datenverzeichnisse werden nicht als Rest ausgewiesen.
+        return null
+      }
+    }
+  )
+
+  return measured
+    .filter((entry): entry is LeftoverCandidate => entry !== null)
+    .sort((a, b) => b.sizeBytes - a.sizeBytes)
 }
 
 export async function removeLeftovers(
   packageIds: string[],
   leftoverIds: string[],
   packages: InstalledPackage[],
-  onLog?: (message: string) => void
+  onLog?: (message: string) => void,
+  options: LeftoverScanOptions = {}
 ): Promise<void> {
+  const home = options.homeDir ?? homedir()
   const selectedPackages = new Set(packageIds)
   const selectedLeftovers = new Set(leftoverIds)
-  const candidates = await scanLeftovers(packageIds, packages)
+  const candidates = await scanLeftovers(packageIds, packages, options)
 
   for (const candidate of candidates) {
     if (!selectedLeftovers.has(candidate.id) || !selectedPackages.has(candidate.packageId)) continue
-    if (!(await isSafeExistingPath(homedir(), candidate.path))) {
+    if (!(await isSafeExistingPath(home, candidate.path))) {
       throw new Error(`Sicherheitsabbruch: ${candidate.path} ist kein sicherer Ordner im Home-Verzeichnis.`)
     }
     onLog?.(`Entferne Benutzerdaten: ${candidate.path}`)

@@ -29,6 +29,7 @@ import type {
   UninstallProgress
 } from '@shared/types'
 import { formatBytes } from '../format'
+import Modal from './Modal'
 
 type Phase = 'loading' | 'ready' | 'blocked' | 'running' | 'success' | 'error'
 
@@ -54,15 +55,17 @@ export default function UninstallDialog({
   const [cleanCache, setCleanCache] = useState(false)
   const [confirmed, setConfirmed] = useState(false)
   const [error, setError] = useState('')
+  const [reviewNotice, setReviewNotice] = useState('')
   const [progress, setProgress] = useState<UninstallProgress | null>(null)
   const [showAllRemoved, setShowAllRemoved] = useState(false)
   const packageIds = useMemo(() => packages.map((pkg) => pkg.id), [packages])
   const packageKey = packageIds.join('|')
-  const isBatch = packages.length > 1
-  const totalSize = packages.reduce((sum, pkg) => sum + pkg.sizeBytes, 0)
+  const targets = preview?.targets ?? packages
+  const isBatch = targets.length > 1
+  const totalSize = targets.reduce((sum, pkg) => sum + pkg.sizeBytes, 0)
   const selectedBaseNames = useMemo(
-    () => new Set(packages.map((pkg) => pkg.name.split(':')[0])),
-    [packages]
+    () => new Set(targets.map((pkg) => pkg.name.split(':')[0])),
+    [targets]
   )
 
   useEffect(() => {
@@ -72,23 +75,6 @@ export default function UninstallDialog({
       .then((result) => {
         if (!active) return
         setPreview(result)
-        setSelectedLeftovers(
-          new Set(
-            result.leftovers
-              .filter((item) => item.kind !== 'data' || !item.shared)
-              .map((item) => item.id)
-          )
-        )
-        setSelectedRepositories(
-          new Set(
-            result.repositories
-              .filter(
-                (repo) =>
-                  repo.removable && repo.usedBy.every((name) => selectedBaseNames.has(name))
-              )
-              .map((repo) => repo.id)
-          )
-        )
         setPhase(result.blocked ? 'blocked' : 'ready')
       })
       .catch((previewError: Error) => {
@@ -131,6 +117,7 @@ export default function UninstallDialog({
     if (!confirmed || !preview || preview.blocked) return
     setPhase('running')
     setError('')
+    setReviewNotice('')
     setProgress({
       state: 'running',
       step: 'Start',
@@ -141,13 +128,24 @@ export default function UninstallDialog({
     const unsubscribe = window.packageUninstaller.onUninstallProgress((event) => setProgress(event))
     try {
       const result = await window.packageUninstaller.executeUninstall({
-        packageIds,
+        previewId: preview.previewId,
+        packageIds: preview.packageIds,
         leftoverIds: [...selectedLeftovers],
         repositoryIds: [...selectedRepositories],
         cleanCache
       })
-      if (result.success) setPhase('success')
-      else {
+      if (result.success) {
+        setPhase('success')
+      } else if (result.updatedPreview) {
+        setPreview(result.updatedPreview)
+        setConfirmed(false)
+        setSelectedLeftovers(new Set())
+        setSelectedRepositories(new Set())
+        setCleanCache(false)
+        setProgress(null)
+        setReviewNotice(result.message)
+        setPhase(result.updatedPreview.blocked ? 'blocked' : 'ready')
+      } else {
         setError(result.message)
         setPhase('error')
       }
@@ -160,8 +158,7 @@ export default function UninstallDialog({
   }
 
   return (
-    <div className="modal-backdrop" role="presentation">
-      <section className="modal uninstall-modal" role="dialog" aria-modal="true" aria-labelledby="uninstall-title">
+    <Modal labelledBy="uninstall-title" className="uninstall-modal" busy={busy} onClose={onClose}>
         <header className="modal-header">
           <div className="modal-title-wrap">
             <div className={`modal-icon ${phase === 'error' || phase === 'blocked' ? 'danger' : phase === 'success' ? 'success' : ''}`}>
@@ -169,11 +166,11 @@ export default function UninstallDialog({
             </div>
             <div>
               <span className="eyebrow">{phase === 'running' ? 'DEEPER UNINSTALL LÄUFT' : 'DEEPER UNINSTALL'}</span>
-              <h2 id="uninstall-title">{isBatch ? `${packages.length} Pakete` : packages[0].displayName}</h2>
+              <h2 id="uninstall-title">{isBatch ? `${targets.length} Pakete` : targets[0].displayName}</h2>
               <p>
                 {isBatch
-                  ? packages.map((pkg) => pkg.name).join(' · ')
-                  : `${packages[0].name} · ${packages[0].version}`}
+                  ? targets.map((pkg) => pkg.name).join(' · ')
+                  : `${targets[0].name} · ${targets[0].version}`}
               </p>
             </div>
           </div>
@@ -183,6 +180,13 @@ export default function UninstallDialog({
         </header>
 
         <div className="modal-body">
+          {reviewNotice && (
+            <div className="repo-warning" role="status">
+              <AlertTriangle size={16} />
+              <span>{reviewNotice}</span>
+            </div>
+          )}
+
           {phase === 'loading' && (
             <div className="dialog-state">
               <LoaderCircle className="spin" size={30} />
@@ -221,7 +225,7 @@ export default function UninstallDialog({
                   <span>{isBatch ? 'Ausgewählte Pakete' : 'Zu entfernendes Paket'}</span>
                   {isBatch ? (
                     <div className="batch-target-list">
-                      {packages.map((pkg) => (
+                      {targets.map((pkg) => (
                         <div key={pkg.id}>
                           <strong>{pkg.displayName}</strong>
                           <small>{pkg.name} · {pkg.version}</small>
@@ -230,8 +234,8 @@ export default function UninstallDialog({
                     </div>
                   ) : (
                     <>
-                      <strong>{packages[0].displayName}</strong>
-                      <small>{packages[0].description}</small>
+                      <strong>{targets[0].displayName}</strong>
+                      <small>{targets[0].description}</small>
                     </>
                   )}
                 </div>
@@ -282,7 +286,7 @@ export default function UninstallDialog({
                 ) : (
                   <>
                     <p className="section-description">
-                      Daten werden nicht pauschal gelöscht. Wähle genau, was entfernt werden soll.
+                      Die aufgeführten Ordner bleiben standardmäßig erhalten. Wähle aus, welche zusätzlich entfernt werden sollen.
                       {selectedSize > 0 && <strong> Ausgewählt: {formatBytes(selectedSize)}</strong>}
                     </p>
                     <div className="leftover-list">
@@ -307,7 +311,7 @@ export default function UninstallDialog({
                     <span>{preview.repositories.length}</span>
                   </div>
                   <p className="section-description">
-                    Die Auswahl enthält Pakete aus Drittanbieter-Quellen. Du kannst eine Quelle mit entfernen,
+                    Paketquellen und Schlüssel bleiben standardmäßig erhalten. Wähle eine Quelle nur aus,
                     wenn keine anderen installierten Pakete sie benötigen.
                   </p>
                   <div className="leftover-list">
@@ -365,8 +369,8 @@ export default function UninstallDialog({
               <strong>Tiefdeinstallation abgeschlossen</strong>
               <p>
                 {isBatch
-                  ? `${packages.length} Pakete wurden entfernt. Systemkonfiguration und ausgewählte Daten wurden bereinigt.`
-                  : `${packages[0].displayName} wurde entfernt. Systemkonfiguration und ausgewählte Daten wurden bereinigt.`}
+                  ? `${targets.length} Pakete wurden entfernt. Systemkonfiguration und ausgewählte Daten wurden bereinigt.`
+                  : `${targets[0].displayName} wurde entfernt. Systemkonfiguration und ausgewählte Daten wurden bereinigt.`}
               </p>
               <button type="button" className="button button-primary" onClick={onComplete}>
                 <RefreshIcon /> Paketliste aktualisieren
@@ -404,8 +408,7 @@ export default function UninstallDialog({
             )}
           </div>
         </footer>
-      </section>
-    </div>
+    </Modal>
   )
 }
 

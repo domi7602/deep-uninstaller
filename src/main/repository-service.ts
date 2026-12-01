@@ -61,11 +61,12 @@ function unique(values: string[]): string[] {
 
 function parseSignedBy(optionText: string | undefined): string[] {
   if (!optionText) return []
-  const match = optionText.match(/(?:^|\s)signed-by=([^\s]+)/i)
+  const match = optionText.match(/(?:^|\s)signed-by=(?:"([^"]+)"|'([^']+)'|([^\s]+))/i)
   if (!match) return []
-  return match[1]
+  const raw = match[1] ?? match[2] ?? match[3] ?? ''
+  return raw
     .split(/[,\s]+/)
-    .map((value) => value.trim())
+    .map((value) => value.trim().replace(/^['"]|['"]$/g, ''))
     .filter((value) => value.startsWith('/'))
 }
 

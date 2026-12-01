@@ -21,6 +21,7 @@ async function main(): Promise<void> {
   process.env.DEEP_UNINSTALLER_LOCAL_HOME = home
 
   const {
+    desktopExec,
     installLocalApp,
     listLocalApps,
     previewLocalInstall,
@@ -116,10 +117,26 @@ async function main(): Promise<void> {
     await assert.rejects(() => installLocalApp(changedPreview.id), /verändert/)
     checks += 1
 
-    await assert.rejects(() => previewLocalInstall(join(root, 'not-an-archive.zip')), /tar.gz/)
+    await assert.rejects(() => previewLocalInstall(join(root, 'not-an-archive.zip')), /tar\.gz/)
     checks += 1
     await assert.rejects(() => installLocalApp('invalid'), /Ungültige/)
     checks += 1
+
+    // desktopExec muss % gemäß FreeDesktop-Spezifikation als %% maskieren
+    check(
+      desktopExec('/home/user/100% app/bin$1') === '"/home/user/100%% app/bin\\$1"',
+      'desktopExec muss % als %% und $ als \\$ maskieren.'
+    )
+
+    // .tar.xz-Archive müssen ebenfalls unterstützt werden
+    const xzArchive = join(root, 'portable-xz.tar.xz')
+    execFileSync('/usr/bin/tar', ['-cJf', xzArchive, '-C', validSource, 'portable-check'])
+    const xzPreview = await previewLocalInstall(xzArchive)
+    check(!xzPreview.blocked, 'Ein fertiges ELF-Programm in einem .tar.xz-Archiv muss unterstützt werden.')
+    const xzInstalled = await installLocalApp(xzPreview.id)
+    check(existsSync(xzInstalled.app.entrypoint), 'Das aus .tar.xz installierte Programm muss existieren.')
+    await removeLocalApp(xzPreview.id)
+    check(!existsSync(xzInstalled.app.targetDir), 'Die aus .tar.xz installierte App muss sauber entfernt werden können.')
 
     console.log(`OK – ${checks} lokale Installer-Prüfungen bestanden.`)
   } finally {

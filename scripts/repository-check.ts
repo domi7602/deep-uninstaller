@@ -38,6 +38,17 @@ async function main(): Promise<void> {
     'list: Schlüssel'
   )
 
+  // 1b. Einzeilen-Format mit in Anführungszeichen gesetztem signed-by
+  const quotedListEntries = parseListContent(
+    '/etc/apt/sources.list.d/quoted.list',
+    'deb [arch=amd64 signed-by="/usr/share/keyrings/example.gpg"] https://pkg.example.com/ noble main'
+  )
+  equal(
+    quotedListEntries[0]?.keyrings,
+    ['/usr/share/keyrings/example.gpg'],
+    'list: Schlüssel in Anführungszeichen'
+  )
+
   // 2. deb822-Format
   const deb822 = parseDeb822Content(
     '/etc/apt/sources.list.d/docker.sources',

@@ -1,0 +1,13 @@
+[package]
+name = "deep-uninstaller-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description.workspace = true
+
+[dependencies]
+deep-uninstaller-core = { path = "../deep-uninstaller-core" }
+gtk = { version = "0.18", package = "gtk" }
+glib = "0.20"
+tokio = { workspace = true }

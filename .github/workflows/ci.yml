@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@v4
+
+      - name: Node.js 24 einrichten
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Abhängigkeiten installieren
+        run: npm ci
+
+      - name: TypeScript prüfen
+        run: npm run typecheck
+
+      - name: Service- und Sicherheitsprüfungen ausführen
+        run: npm run check
+
+      - name: Produktions-Build erstellen
+        run: npm run build
+
+      - name: Build-Ausgabe prüfen (keine Test-Artefakte in out/)
+        run: |
+          test -d out/main
+          test -d out/preload
+          test -d out/renderer
+          test ! -d out/repository-check
+          test ! -d out/residue-check
+          test ! -d out/local-installer-check
+          test ! -d out/uninstaller-check

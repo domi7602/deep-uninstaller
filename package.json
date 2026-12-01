@@ -6,7 +6,7 @@
     "name": "Dominik",
     "email": "domi7602@users.noreply.github.com"
   },
-  "homepage": "https://github.com/domi7602/package-uninstaller",
+  "homepage": "https://github.com/domi7602/deep-uninstaller",
   "license": "MIT",
   "main": "./out/main/index.js",
   "desktopName": "deep-uninstaller",
@@ -16,10 +16,11 @@
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck && electron-vite build",
     "build:linux": "npm run build && electron-builder --linux AppImage deb",
-    "check:repositories": "rm -rf out/repository-check && tsc scripts/repository-check.ts --ignoreConfig --outDir out/repository-check --module commonjs --target es2022 --esModuleInterop --skipLibCheck --types node && node out/repository-check/scripts/repository-check.js",
-    "check:residues": "rm -rf out/residue-check && tsc scripts/residue-check.ts --ignoreConfig --outDir out/residue-check --module commonjs --target es2022 --esModuleInterop --skipLibCheck --types node && node out/residue-check/scripts/residue-check.js",
-    "check:local": "rm -rf out/local-installer-check && tsc scripts/local-installer-check.ts --ignoreConfig --outDir out/local-installer-check --module commonjs --target es2022 --esModuleInterop --skipLibCheck --types node && node out/local-installer-check/scripts/local-installer-check.js",
-    "check": "npm run check:repositories && npm run check:residues && npm run check:local",
+    "check:repositories": "rm -rf .tmp-checks/repository-check && tsc scripts/repository-check.ts --ignoreConfig --outDir .tmp-checks/repository-check --module commonjs --target es2022 --esModuleInterop --skipLibCheck --types node && node .tmp-checks/repository-check/scripts/repository-check.js",
+    "check:residues": "rm -rf .tmp-checks/residue-check && tsc scripts/residue-check.ts --ignoreConfig --outDir .tmp-checks/residue-check --module commonjs --target es2022 --esModuleInterop --skipLibCheck --types node && node .tmp-checks/residue-check/scripts/residue-check.js",
+    "check:local": "rm -rf .tmp-checks/local-installer-check && tsc scripts/local-installer-check.ts --ignoreConfig --outDir .tmp-checks/local-installer-check --module commonjs --target es2022 --esModuleInterop --skipLibCheck --types node && node .tmp-checks/local-installer-check/scripts/local-installer-check.js",
+    "check:uninstaller": "rm -rf .tmp-checks/uninstaller-check && tsc scripts/uninstaller-check.ts --ignoreConfig --outDir .tmp-checks/uninstaller-check --module commonjs --target es2022 --esModuleInterop --skipLibCheck --types node && node .tmp-checks/uninstaller-check/scripts/uninstaller-check.js",
+    "check": "npm run check:repositories && npm run check:residues && npm run check:local && npm run check:uninstaller",
     "check:ui": "node scripts/ui-check.mjs",
     "check:ui:build": "npm run build && node scripts/ui-check.mjs --build"
   },
@@ -46,7 +47,9 @@
       "output": "release"
     },
     "files": [
-      "out/**/*",
+      "out/main/**/*",
+      "out/preload/**/*",
+      "out/renderer/**/*",
       "package.json"
     ],
     "linux": {
