@@ -14,12 +14,30 @@
 - Schützt kritische Systempakete, administrative Aktionen laufen über `pkexec`
 - Filtert Linux-Mint-Standardprogramme und bietet Tastaturkürzel für die Suche
 
+## Welche Variante soll ich verwenden?
+
+| Variante | Zweck | Einstieg |
+| --- | --- | --- |
+| Native Rust-/GTK-App | Neuer Desktop-Client ohne Electron | `cargo run -p deep-uninstaller-ui` |
+| Electron-/React-App | Bestehende Variante mit AppImage- und DEB-Build | `npm run dev` |
+
+Beide Implementierungen befinden sich im selben Repository. Der Funktionsumfang muss nicht identisch sein; die [Rust-Migration](docs/rust-migration.md) dokumentiert den Übergang.
+
+## Vor einer Deinstallation
+
+1. Suche das Paket und prüfe die vollständige Vorschau einschließlich Abhängigkeiten.
+2. Kontrolliere, ob persönliche Daten, Konfigurationen oder Paketquellen betroffen sind.
+3. Bestätige nur die ausdrücklich gewünschten Änderungen. Erstelle bei wichtigen Systemen vorher ein Backup.
+4. Brich bei unerwarteten Paketlisten oder Meldungen des Paketmanagers ab.
+
+Schutzmechanismen ersetzen keine Datensicherung. Starte nicht die gesamte Oberfläche als Root. Mehr Details: [Sicherheitskonzept](docs/security.md).
+
 ## Installation
 
 Fertige `.AppImage`- und `.deb`-Pakete entstehen mit:
 
 ```bash
-npm install
+npm ci
 npm run build:linux
 ```
 
@@ -30,7 +48,7 @@ Die Dateien liegen anschließend in `release/`.
 Benötigt Node.js 24 LTS oder neuer.
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -59,6 +77,15 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+## Projektstruktur und Prüfungen
+
+- [crates/deep-uninstaller-core/](crates/deep-uninstaller-core/): native Kernlogik.
+- [crates/deep-uninstaller-ui/](crates/deep-uninstaller-ui/): native GTK-Oberfläche.
+- [src/](src/): Electron-/React-Implementierung.
+- [scripts/](scripts/): Prüfskripte für die Electron-Variante.
+
+Für Electron stehen `npm run typecheck`, `npm run check` und `npm run check:ui` bereit. Die Rust-Prüfungen stehen im vorangegangenen Abschnitt. Administrative Aktionen nur in einer Testumgebung oder mit entbehrlichen Paketen ausprobieren.
 
 ## Dokumentation
 
