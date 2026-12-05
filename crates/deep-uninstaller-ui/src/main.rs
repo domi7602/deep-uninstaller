@@ -52,7 +52,7 @@ struct Widgets {
     kind: ComboBoxText,
     install: ComboBoxText,
     status: Label,
-    stats: Label,
+    stats: [Label; 3],
     page_label: Label,
     previous: Button,
     next: Button,
@@ -71,13 +71,28 @@ fn main() {
     let _guard = runtime.enter();
 
     let application = Application::new(Some(APP_ID), gtk::gio::ApplicationFlags::empty());
+    application.connect_startup(|_| {
+        let provider = gtk::CssProvider::new();
+        match provider.load_from_data(include_bytes!("workspace.css")) {
+            Ok(()) => {
+                if let Some(screen) = gtk::gdk::Screen::default() {
+                    gtk::StyleContext::add_provider_for_screen(
+                        &screen,
+                        &provider,
+                        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+                    );
+                }
+            }
+            Err(error) => eprintln!("Oberflächenstil konnte nicht geladen werden: {error}"),
+        }
+    });
     application.connect_activate(|application| {
         build_ui(application, Arc::new(AppServices::default()));
     });
     application.run();
 }
 
-fn build_ui(application: &Application, services: Arc<AppServices>) {
+fn build_ui(application: &Application, services: Arc<AppServices>) -> ApplicationWindow {
     let window = ApplicationWindow::builder()
         .application(application)
         .title("Deep Uninstaller")
@@ -86,73 +101,92 @@ fn build_ui(application: &Application, services: Arc<AppServices>) {
         .build();
 
     let root = Box::new(Orientation::Horizontal, 0);
-    let sidebar = Box::new(Orientation::Vertical, 8);
-    sidebar.set_width_request(230);
-    sidebar.set_margin_top(18);
-    sidebar.set_margin_bottom(18);
-    sidebar.set_margin_start(12);
-    sidebar.set_margin_end(12);
+    root.style_context().add_class("du-workspace");
+    let sidebar = Box::new(Orientation::Vertical, 4);
+    sidebar.style_context().add_class("rail");
+    sidebar.set_width_request(215);
 
-    let brand = Label::new(Some("Deep Uninstaller"));
-    brand.set_xalign(0.0);
-    brand.style_context().add_class("title-1");
-    sidebar.pack_start(&brand, false, false, 6);
-    let tagline = Label::new(Some("Native Rust · GTK 3"));
-    tagline.set_xalign(0.0);
-    sidebar.pack_start(&tagline, false, false, 12);
+    let identity = Box::new(Orientation::Horizontal, 9);
+    identity.set_margin_bottom(16);
+    let brand_icon =
+        gtk::Image::from_icon_name(Some("package-x-generic-symbolic"), gtk::IconSize::Menu);
+    brand_icon.style_context().add_class("brand-icon");
+    let brand_text = Box::new(Orientation::Vertical, 2);
+    brand_text.pack_start(&styled_label("Deep Uninstaller", "brand"), false, false, 0);
+    brand_text.pack_start(&styled_label("Paketverwaltung", "caption"), false, false, 0);
+    identity.pack_start(&brand_icon, false, false, 0);
+    identity.pack_start(&brand_text, true, true, 0);
+    sidebar.pack_start(&identity, false, false, 0);
 
-    let all_button = Button::with_label("Alle Pakete");
-    all_button.set_halign(gtk::Align::Fill);
-    sidebar.pack_start(&all_button, false, false, 0);
-    let apps_button = Button::with_label("Anwendungen");
-    sidebar.pack_start(&apps_button, false, false, 0);
-    let cleanup_button = Button::with_label("System-Bereinigung");
-    sidebar.pack_start(&cleanup_button, false, false, 0);
+    sidebar.pack_start(&styled_label("ÜBERSICHT", "section-label"), false, false, 4);
+    let all_button = nav_button(&sidebar, "Alle Pakete", "view-list-symbolic");
+    let apps_button = nav_button(&sidebar, "Anwendungen", "view-grid-symbolic");
+    let cleanup_button = nav_button(&sidebar, "System-Bereinigung", "edit-clear-symbolic");
 
-    let tools_title = Label::new(Some("Werkzeuge"));
-    tools_title.set_xalign(0.0);
-    tools_title.set_margin_top(18);
-    sidebar.pack_start(&tools_title, false, false, 0);
-    let local_install_button = Button::with_label("Lokal installieren");
-    sidebar.pack_start(&local_install_button, false, false, 0);
-    let local_apps_button = Button::with_label("Lokale Apps");
-    sidebar.pack_start(&local_apps_button, false, false, 0);
-    let repositories_button = Button::with_label("Paketquellen");
-    sidebar.pack_start(&repositories_button, false, false, 0);
-    let residues_button = Button::with_label("Konfigurationsreste");
-    sidebar.pack_start(&residues_button, false, false, 0);
-    let autoremove_button = Button::with_label("Abhängigkeiten");
-    sidebar.pack_start(&autoremove_button, false, false, 0);
+    let tools_title = styled_label("WERKZEUGE", "section-label");
+    tools_title.set_margin_top(12);
+    sidebar.pack_start(&tools_title, false, false, 4);
+    let local_install_button = nav_button(&sidebar, "Lokal installieren", "document-open-symbolic");
+    let local_apps_button = nav_button(&sidebar, "Lokale Apps", "folder-symbolic");
+    let repositories_button = nav_button(&sidebar, "Paketquellen", "folder-remote-symbolic");
+    let residues_button = nav_button(&sidebar, "Konfigurationsreste", "user-trash-symbolic");
+    let autoremove_button = nav_button(&sidebar, "Abhängigkeiten", "emblem-system-symbolic");
 
     let system = system_info();
-    let system_label = Label::new(Some(&format!(
-        "{}\n{} · {}",
-        system.os_name, system.desktop, system.arch
-    )));
-    system_label.set_xalign(0.0);
-    system_label.set_line_wrap(true);
-    system_label.set_margin_top(18);
-    sidebar.pack_start(&system_label, false, false, 0);
+    let system_card = Box::new(Orientation::Vertical, 3);
+    system_card.style_context().add_class("system-card");
+    system_card.set_margin_top(8);
+    let system_name = styled_label(&system.os_name, "section-label");
+    system_name.set_line_wrap(true);
+    let location = styled_label(&format!("{} · {}", system.desktop, system.arch), "caption");
+    system_card.pack_start(&system_name, false, false, 0);
+    system_card.pack_start(&location, false, false, 0);
+    sidebar.pack_end(&system_card, false, false, 0);
 
     let main = Box::new(Orientation::Vertical, 12);
-    main.set_margin_top(18);
-    main.set_margin_bottom(18);
-    main.set_margin_start(18);
-    main.set_margin_end(18);
+    main.set_margin_top(19);
+    main.set_margin_bottom(14);
+    main.set_margin_start(22);
+    main.set_margin_end(22);
     main.set_hexpand(true);
 
     let header = Box::new(Orientation::Horizontal, 12);
-    let heading = Label::new(Some("Installierte Pakete"));
-    heading.set_xalign(0.0);
-    heading.style_context().add_class("title-1");
-    header.pack_start(&heading, true, true, 0);
+    let heading_block = Box::new(Orientation::Vertical, 2);
+    heading_block.pack_start(
+        &styled_label("PAKETVERWALTUNG", "section-label"),
+        false,
+        false,
+        0,
+    );
+    heading_block.pack_start(
+        &styled_label("Installierte Pakete", "page-title"),
+        false,
+        false,
+        0,
+    );
+    header.pack_start(&heading_block, true, true, 0);
     let reload = Button::with_label("Neu laden");
+    reload.set_image(Some(&gtk::Image::from_icon_name(
+        Some("view-refresh-symbolic"),
+        gtk::IconSize::Button,
+    )));
+    reload.set_always_show_image(true);
+    reload.set_valign(gtk::Align::Center);
     header.pack_end(&reload, false, false, 0);
     main.pack_start(&header, false, false, 0);
 
-    let stats = Label::new(Some("System wird gescannt …"));
-    stats.set_xalign(0.0);
-    main.pack_start(&stats, false, false, 0);
+    let metrics = Box::new(Orientation::Horizontal, 10);
+    metrics.set_homogeneous(true);
+    let stats = [
+        metric_card(
+            &metrics,
+            "Installierte Pakete",
+            "package-x-generic-symbolic",
+        ),
+        metric_card(&metrics, "Anwendungen", "view-grid-symbolic"),
+        metric_card(&metrics, "Geschützte Pakete", "changes-prevent-symbolic"),
+    ];
+    main.pack_start(&metrics, false, false, 0);
 
     let toolbar = Box::new(Orientation::Horizontal, 8);
     let search = SearchEntry::new();
@@ -185,10 +219,14 @@ fn build_ui(application: &Application, services: Arc<AppServices>) {
     main.pack_start(&toolbar, false, false, 0);
 
     let selection_bar = Box::new(Orientation::Horizontal, 8);
+    selection_bar.style_context().add_class("action-bar");
     let select_all = Button::with_label("Sichtbare auswählen");
     let clear_selection = Button::with_label("Auswahl aufheben");
     let selection_label = Label::new(Some("Keine Auswahl"));
     selection_label.set_xalign(0.0);
+    selection_label
+        .style_context()
+        .add_class("selection-summary");
     selection_label.set_hexpand(true);
     let uninstall = Button::with_label("Tief deinstallieren");
     uninstall.set_sensitive(false);
@@ -197,7 +235,6 @@ fn build_ui(application: &Application, services: Arc<AppServices>) {
     selection_bar.pack_start(&clear_selection, false, false, 0);
     selection_bar.pack_start(&selection_label, true, true, 0);
     selection_bar.pack_end(&uninstall, false, false, 0);
-    main.pack_start(&selection_bar, false, false, 0);
 
     let model = ListStore::new(&[
         bool::static_type(),
@@ -229,21 +266,25 @@ fn build_ui(application: &Application, services: Arc<AppServices>) {
     );
     tree.append_column(&selected_column);
 
-    let name_column = add_text_column(&tree, "Paket", COL_NAME, 360);
-    add_text_column(&tree, "Quelle", COL_SOURCE, 90);
-    add_text_column(&tree, "Art", COL_KIND, 110);
-    add_text_column(&tree, "Version", COL_VERSION, 150);
-    let size_column = add_text_column(&tree, "Größe", COL_SIZE, 100);
-    add_text_column(&tree, "Status", COL_STATUS, 110);
+    let name_column = add_text_column(&tree, "Paket", COL_NAME, 250);
+    name_column.set_expand(true);
+    name_column.set_clickable(true);
+    add_text_column(&tree, "Quelle", COL_SOURCE, 74);
+    add_text_column(&tree, "Art", COL_KIND, 104);
+    add_text_column(&tree, "Version", COL_VERSION, 130);
+    let size_column = add_text_column(&tree, "Größe", COL_SIZE, 84);
+    size_column.set_clickable(true);
+    add_text_column(&tree, "Status", COL_STATUS, 100);
 
     let scroll = ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
     scroll.set_policy(PolicyType::Automatic, PolicyType::Automatic);
     scroll.set_vexpand(true);
+    scroll.style_context().add_class("package-frame");
     scroll.set_child(Some(&tree));
     main.pack_start(&scroll, true, true, 0);
 
     let pagination = Box::new(Orientation::Horizontal, 8);
-    let status = Label::new(Some("Bereit"));
+    let status = styled_label("Bereit", "caption");
     status.set_xalign(0.0);
     status.set_hexpand(true);
     let previous = Button::with_label("Vorherige");
@@ -254,15 +295,20 @@ fn build_ui(application: &Application, services: Arc<AppServices>) {
     pagination.pack_end(&page_label, false, false, 0);
     pagination.pack_end(&previous, false, false, 0);
     main.pack_start(&pagination, false, false, 0);
+    main.pack_start(&selection_bar, false, false, 0);
 
     let footer = Label::new(Some(
         "Nur bestätigte Aktionen fragen nach Root. Benutzerdaten werden nur nach Auswahl entfernt.",
     ));
     footer.set_xalign(0.0);
     footer.set_line_wrap(true);
+    footer.style_context().add_class("caption");
     main.pack_start(&footer, false, false, 0);
 
-    root.pack_start(&sidebar, false, false, 0);
+    let rail_scroll = ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
+    rail_scroll.set_policy(PolicyType::Never, PolicyType::Automatic);
+    rail_scroll.set_child(Some(&sidebar));
+    root.pack_start(&rail_scroll, false, false, 0);
     root.pack_start(&main, true, true, 0);
     window.set_child(Some(&root));
 
@@ -326,6 +372,19 @@ fn build_ui(application: &Application, services: Arc<AppServices>) {
         apply_filters(&size_sort_state, &size_sort_widgets);
     });
 
+    all_button.style_context().add_class("current-nav");
+    let all_nav = all_button.clone();
+    let apps_nav = apps_button.clone();
+    widgets.kind.connect_changed(move |kind| {
+        let active = kind.active_id();
+        for (button, id) in [(&all_nav, "all"), (&apps_nav, "application")] {
+            if active.as_deref() == Some(id) {
+                button.style_context().add_class("current-nav");
+            } else {
+                button.style_context().remove_class("current-nav");
+            }
+        }
+    });
     let nav_kind = widgets.kind.clone();
     all_button.connect_clicked(move |_| {
         nav_kind.set_active_id(Some("all"));
@@ -425,8 +484,49 @@ fn build_ui(application: &Application, services: Arc<AppServices>) {
         gtk::glib::Propagation::Proceed
     });
 
+    root.show_all();
     window.present();
     load_packages(&state, &widgets, false);
+    window
+}
+
+fn styled_label(text: &str, class: &str) -> Label {
+    let label = Label::new(Some(text));
+    label.set_xalign(0.0);
+    label.style_context().add_class(class);
+    label
+}
+
+fn nav_button(sidebar: &Box, text: &str, icon: &str) -> Button {
+    let button = Button::new();
+    let row = Box::new(Orientation::Horizontal, 9);
+    let icon = gtk::Image::from_icon_name(Some(icon), gtk::IconSize::Menu);
+    let label = Label::new(Some(text));
+    label.set_xalign(0.0);
+    row.pack_start(&icon, false, false, 0);
+    row.pack_start(&label, true, true, 0);
+    button.set_child(Some(&row));
+    if let Some(accessible) = button.accessible() {
+        accessible.set_name(text);
+    }
+    sidebar.pack_start(&button, false, false, 0);
+    button
+}
+
+fn metric_card(row: &Box, title: &str, icon: &str) -> Label {
+    let card = Box::new(Orientation::Horizontal, 10);
+    card.style_context().add_class("metric-card");
+    let icon = gtk::Image::from_icon_name(Some(icon), gtk::IconSize::Menu);
+    icon.style_context().add_class("metric-icon");
+    icon.set_valign(gtk::Align::Center);
+    let labels = Box::new(Orientation::Vertical, 1);
+    labels.pack_start(&styled_label(title, "caption"), false, false, 0);
+    let value = styled_label("—", "metric-value");
+    labels.pack_start(&value, false, false, 0);
+    card.pack_start(&icon, false, false, 0);
+    card.pack_start(&labels, true, true, 0);
+    row.pack_start(&card, true, true, 0);
+    value
 }
 
 fn add_text_column(tree: &TreeView, title: &str, column: u32, width: i32) -> TreeViewColumn {
@@ -629,7 +729,22 @@ fn load_packages(state: &Rc<RefCell<UiState>>, widgets: &Rc<Widgets>, force: boo
                 state.borrow_mut().loading = false;
                 match result {
                     Ok(result) => {
-                        state.borrow_mut().packages = result.packages;
+                        let packages = result.packages;
+                        let counts = [
+                            packages.len(),
+                            packages
+                                .iter()
+                                .filter(|package| package.kind == PackageKind::Application)
+                                .count(),
+                            packages
+                                .iter()
+                                .filter(|package| package.is_protected)
+                                .count(),
+                        ];
+                        for (label, count) in widgets.stats.iter().zip(counts) {
+                            label.set_text(&count.to_string());
+                        }
+                        state.borrow_mut().packages = packages;
                         state.borrow_mut().selected.clear();
                         apply_filters(&state, &widgets);
                         widgets.status.set_text("Paketliste aktualisiert.");
@@ -755,20 +870,6 @@ fn rebuild_model(state: &Rc<RefCell<UiState>>, widgets: &Rc<Widgets>) {
         .set_text(&format!("Seite {} / {}", state.page + 1, page_count));
     widgets.previous.set_sensitive(state.page > 0);
     widgets.next.set_sensitive(state.page + 1 < page_count);
-    widgets.stats.set_text(&format!(
-        "{} Pakete · {} Anwendungen · {} geschützt",
-        state.packages.len(),
-        state
-            .packages
-            .iter()
-            .filter(|package| package.kind == PackageKind::Application)
-            .count(),
-        state
-            .packages
-            .iter()
-            .filter(|package| package.is_protected)
-            .count()
-    ));
     let selected_count = state.selected.len();
     let selected_size = state
         .packages
@@ -851,4 +952,72 @@ fn show_package_details(parent: &ApplicationWindow, package: &InstalledPackage) 
     );
     dialog.run();
     dialog.close();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a display; run under xvfb-run"]
+    fn startup_maps_package_list_and_search() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = runtime.enter();
+        let application = Application::new(Some(APP_ID), gtk::gio::ApplicationFlags::NON_UNIQUE);
+        application
+            .register(None::<&gtk::gio::Cancellable>)
+            .unwrap();
+        let window = build_ui(&application, Arc::new(AppServices::default()));
+
+        fn has_mapped_widget<T: gtk::glib::types::StaticType>(widget: &gtk::Widget) -> bool {
+            (widget.is::<T>() && widget.is_mapped())
+                || widget
+                    .downcast_ref::<gtk::Container>()
+                    .is_some_and(|container| {
+                        container.children().iter().any(has_mapped_widget::<T>)
+                    })
+        }
+
+        let content = window.child().expect("main window has no content");
+        assert!(window.is_mapped(), "main window is not shown");
+        fn has_dashboard_button(widget: &gtk::Widget) -> bool {
+            (widget.is::<Button>()
+                && widget
+                    .accessible()
+                    .and_then(|object| object.name())
+                    .as_deref()
+                    == Some("System-Dashboard"))
+                || widget
+                    .downcast_ref::<gtk::Container>()
+                    .is_some_and(|container| container.children().iter().any(has_dashboard_button))
+        }
+        assert!(
+            !has_dashboard_button(&content),
+            "dashboard must not be linked"
+        );
+        fn count_metric_cards(widget: &gtk::Widget) -> usize {
+            usize::from(widget.is_mapped() && widget.style_context().has_class("metric-card"))
+                + widget
+                    .downcast_ref::<gtk::Container>()
+                    .map_or(0, |container| {
+                        container.children().iter().map(count_metric_cards).sum()
+                    })
+        }
+        assert_eq!(
+            count_metric_cards(&content),
+            3,
+            "overview cards are not shown"
+        );
+        assert!(
+            has_mapped_widget::<TreeView>(&content),
+            "package list is not shown"
+        );
+        assert!(
+            has_mapped_widget::<SearchEntry>(&content),
+            "search field is not shown"
+        );
+    }
 }

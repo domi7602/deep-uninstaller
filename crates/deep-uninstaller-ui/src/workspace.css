@@ -1,0 +1,45 @@
+@define-color du_accent #43bd96;
+@define-color du_border mix(@theme_bg_color, @theme_fg_color, 0.18);
+@define-color du_muted mix(@theme_bg_color, @theme_fg_color, 0.72);
+@define-color du_panel mix(@theme_bg_color, @theme_base_color, 0.65);
+
+.du-workspace { background-color: @theme_bg_color; color: @theme_fg_color; }
+.du-workspace .rail {
+    background-color: @du_panel;
+    border-right: 1px solid @du_border;
+    padding: 21px 14px 14px;
+}
+.du-workspace .brand-icon, .du-workspace .metric-icon {
+    background-color: mix(@du_panel, @du_accent, 0.20);
+    border-radius: 8px;
+    padding: 8px;
+}
+.du-workspace .brand { font-size: 15px; font-weight: 700; }
+.du-workspace .caption { color: @du_muted; font-size: 11px; }
+.du-workspace .section-label { color: @du_muted; font-size: 11px; font-weight: 700; }
+.du-workspace .page-title { font-size: 28px; font-weight: 700; }
+.du-workspace .rail button {
+    background-image: none;
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    box-shadow: none;
+    padding: 5px 9px;
+}
+.du-workspace .rail button:hover { background-color: mix(@du_panel, @theme_fg_color, 0.08); }
+.du-workspace .rail button.current-nav {
+    background-color: mix(@du_panel, @du_accent, 0.18);
+    border-color: mix(@du_panel, @du_accent, 0.42);
+    font-weight: 700;
+}
+.du-workspace .metric-card, .du-workspace .system-card, .du-workspace .action-bar {
+    background-color: @du_panel;
+    border: 1px solid @du_border;
+    border-radius: 9px;
+    padding: 9px 11px;
+}
+.du-workspace .metric-value { font-size: 21px; font-weight: 700; }
+.du-workspace .package-frame { border: 1px solid @du_border; border-radius: 7px; }
+.du-workspace .package-frame header button { font-weight: 700; }
+.du-workspace .package-frame treeview.view:not(:selected) { -GtkTreeView-horizontal-separator: 8; }
+.du-workspace .selection-summary { font-weight: 700; }

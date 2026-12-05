@@ -42,6 +42,16 @@ Der Rewrite liegt unter `crates/` und startet ohne Electron, Node.js oder WebVie
 cargo run -p deep-uninstaller-ui
 ```
 
+Als Benutzer-App inklusive Menüeintrag installieren:
+
+```bash
+cargo build --release -p deep-uninstaller-ui
+install -Dm755 target/release/deep-uninstaller-ui "$HOME/.local/bin/deep-uninstaller"
+install -Dm644 resources/icon.png "$HOME/.local/share/icons/hicolor/512x512/apps/deep-uninstaller.png"
+install -Dm644 deep-uninstaller.desktop "$HOME/.local/share/applications/deep-uninstaller.desktop"
+update-desktop-database "$HOME/.local/share/applications"
+```
+
 Benötigt Rust 1.100+ und die GTK-3-Entwicklungsbibliotheken.
 
 ```bash

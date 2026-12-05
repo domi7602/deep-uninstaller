@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Deep Uninstaller
+Comment=Installierte Pakete prüfen und sicher tief deinstallieren
+Exec=deep-uninstaller
+TryExec=deep-uninstaller
+Icon=deep-uninstaller
+Terminal=false
+Categories=System;
+StartupNotify=true
